@@ -11,6 +11,8 @@ browser and the server is encrypted and the server's identity is verified.
 
 - **Messaging-app chat:**
   - Bubbles grouped by sender, avatars, day separators.
+  - Replies with a quote (↩ on a message) and emoji reactions (😊).
+  - `**bold**`, `*italic*`, `` `code` `` and clickable links.
   - An emoji picker.
   - "Is typing…" indicators.
   - Recent history replayed on join.
@@ -86,7 +88,7 @@ browsers cache the hashed files under `/assets/` for a year.
 | `src/protocol/dm.js` | end-to-end encrypted private messages and safety numbers |
 | `src/hooks/useChat.js` | WebSocket connection, reconnect with backoff, chat state |
 | `src/App.jsx` | login, chat, online users and the "identity changed" warning |
-| `src/chat/` | message grouping, avatar colors, unread count and notifications |
+| `src/chat/` | message grouping, formatting (`format.js`, with `format-cases.json` shared with the desktop app), avatar colors, unread count and notifications |
 | `src/theme/` | themes, backgrounds and the saved settings (`useSettings`) |
 | `src/components/` | settings panel, emoji picker, avatar |
 

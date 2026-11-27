@@ -28,6 +28,10 @@ same as each other.
 - **Messaging-app look.** Bubbles grouped by sender, avatars, day
   separators, emoji (with a picker) and an unread count in the title, plus
   optional notifications for private messages and mentions.
+- **Replies, reactions and formatting.** Answer a message with a quote,
+  react with any emoji, and write `**bold**`, `*italic*`, `` `code` `` and
+  links. Replies and reactions are in the web client so far; formatting
+  works on the desktop too.
 - **Make it yours.** Six themes (or follow the system's light/dark mode),
   your own accent and bubble colors, built-in backgrounds or your own picture
   with dim and blur, three text sizes and a compact mode. Settings are kept
