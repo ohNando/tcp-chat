@@ -55,6 +55,8 @@ export function useChat() {
   // Older messages on the server: null = not known yet.
   const [hasOlder, setHasOlder] = useState(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  // Reactions by server message id: [{ emoji, count, names }].
+  const [reactions, setReactions] = useState({})
 
   const conn = useRef(null) // { ws, channel, seq }
   const meRef = useRef('')
@@ -151,7 +153,8 @@ export function useChat() {
           seenChats.current.add(key)
           if (m.id && (!oldestId.current || m.id < oldestId.current)) oldestId.current = m.id
           const chat = { kind: 'chat', serverId: m.id, name: m.name, text: m.text, ts: m.timestamp,
-                         own: m.name === meRef.current, history }
+                         own: m.name === meRef.current, history,
+                         replyTo: m.replyTo ? { id: m.replyTo, name: m.replyName, text: m.replyText } : null }
           if (m.flags & FLAG.PAGE) {
             page.current.push(chat) // shown all at once on HISTORY_END
             break
@@ -160,6 +163,14 @@ export function useChat() {
           addMessage(chat)
           break
         }
+        case FT.REACTIONS:
+          setReactions((r) => {
+            const next = { ...r }
+            if (m.reactions.length) next[m.id] = m.reactions
+            else delete next[m.id]
+            return next
+          })
+          break
         case FT.HISTORY_END:
           if (m.flags & FLAG.PAGE) {
             const older = page.current
@@ -332,8 +343,9 @@ export function useChat() {
     }
   }, [send])
 
-  const sendText = useCallback((text) => {
-    const ok = send({ type: FT.MSG, text })
+  /** Sends a room message; `replyTo` is the server id of a quoted message. */
+  const sendText = useCallback((text, replyTo = 0) => {
+    const ok = send({ type: FT.MSG, text, replyTo })
     // The message itself ends "typing" for the others; just reset our state.
     if (ok) typingSent.current = { active: false, at: 0 }
     return ok
@@ -359,6 +371,9 @@ export function useChat() {
     return safetyNumber(sodiumRef.current, userKey.current.publicKey, key)
   }, [])
 
+  /** Adds (on) or removes our `emoji` reaction to message `id`. */
+  const react = useCallback((id, emoji, on) => send({ type: FT.REACT, id, emoji, on }), [send])
+
   /** Asks for the page of messages before the oldest one we have. */
   const loadOlder = useCallback(() => {
     if (loadingOlder || !hasOlder || !oldestId.current) return false
@@ -380,6 +395,6 @@ export function useChat() {
   return {
     status, messages, users, me, error, serverFingerprint, pinnedFingerprint: pinned,
     reconnectIn, typing: Object.keys(typing), keyedPeers, login, sendText, sendDm, safetyWith,
-    notifyTyping, clearError, trustNewServerKey, hasOlder, loadingOlder, loadOlder,
+    notifyTyping, clearError, trustNewServerKey, hasOlder, loadingOlder, loadOlder, reactions, react,
   }
 }
