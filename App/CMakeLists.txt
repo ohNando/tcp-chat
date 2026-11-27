@@ -127,12 +127,20 @@ add_executable(tcp-chat-desktop
   src/stb_image_impl.cpp
   src/wallpaper.cpp
   src/ui.cpp
+  src/format.cpp
   src/emoji_font.cpp
 )
 target_include_directories(tcp-chat-desktop PRIVATE ${stb_SOURCE_DIR})
 target_compile_options(tcp-chat-desktop PRIVATE -Wall -Wextra)
 target_compile_definitions(tcp-chat-desktop PRIVATE FONT_DIR="${FONT_DIR}")
 target_link_libraries(tcp-chat-desktop PRIVATE imgui chat_client Threads::Threads)
+
+# Message formatting against the cases shared with the web client.
+add_executable(format_test tests/format_test.cpp src/format.cpp)
+target_include_directories(format_test PRIVATE src)
+target_compile_options(format_test PRIVATE -Wall -Wextra)
+target_compile_definitions(format_test PRIVATE
+  FORMAT_CASES="${CMAKE_CURRENT_SOURCE_DIR}/../Web/src/chat/format-cases.json")
 
 # Headless test against a running server: client_smoke <host> <port>
 add_executable(client_smoke tests/client_smoke.cpp)
