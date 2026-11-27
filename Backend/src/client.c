@@ -317,6 +317,20 @@ static void handle_server_message(message_t* m) {
             localtime_r(&t, &tm);
             strftime(stamp, sizeof(stamp), "%H:%M", &tm);
             int self = strcmp(m->name, my_name) == 0;
+            /* A reply: the quoted message first, dimmed and shortened. */
+            if (m->reply_to && m->reply_name[0]) {
+                char quote[64];
+                size_t n = strlen(m->reply_text);
+                int cut = n >= sizeof(quote);
+                if (cut) { /* never in the middle of a character */
+                    n = sizeof(quote) - 1;
+                    while (n > 0 && ((unsigned char)m->reply_text[n] & 0xC0) == 0x80) n--;
+                }
+                memcpy(quote, m->reply_text, n);
+                quote[n] = '\0';
+                for (char* q = quote; *q; q++) if (*q == '\n') *q = ' ';
+                show("%s  ↪ %s: %s%s%s", C_DIM, m->reply_name, quote, cut ? "…" : "", C_RESET);
+            }
             if (m->flags & FLAG_HISTORY) /* replayed: the whole line dimmed */
                 show("%s[%s] %s: %s%s", C_DIM, stamp, m->name, m->text, C_RESET);
             else
