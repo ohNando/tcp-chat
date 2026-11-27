@@ -5,12 +5,13 @@
  * Typed messages carried inside frames. Payload layouts (str = u16 len + bytes):
  *
  *   NAME      str name
- *   MSG       str text
+ *   MSG       str text | u64 reply_to (0 = not a reply)
  *   USERS_REQ (empty)
  *   QUIT      (empty)
  *   PING/PONG (empty)
  *   WELCOME   str text
  *   CHAT      u64 id | u64 timestamp_ms | str name | str text
+ *             | u64 reply_to | str reply_name | str reply_text (preview)
  *   JOIN      str name
  *   LEAVE     str name
  *   USERS     u16 count | count x str name
@@ -23,6 +24,8 @@
  *   DM_RECV      u64 ts | str from | str to | nonce[24] | u16 len | box[len]
  *   HISTORY_REQ  u64 before_id | u16 limit   (client -> server; before_id 0 = newest)
  *   HISTORY_END  u8 more                     (server -> client, ends a history batch)
+ *   REACT        u64 msg_id | str emoji | u8 on              (client -> server)
+ *   REACTIONS    u64 msg_id | u8 n | n x (str emoji | u16 count | u8 k | k x str name)
  *
  * DM boxes are end-to-end encrypted between the two users (see dm.h); the
  * server only relays them.
@@ -38,6 +41,15 @@
 #define NAME_MAX_LEN  24
 #define TEXT_MAX_LEN  2000
 #define USERS_MAX     256
+
+/* Replies carry a short preview of the quoted message. */
+#define REPLY_PREVIEW_MAX 120
+/* Reactions: one emoji (a short string), a limited number of different
+ * ones per message, and up to REACTION_NAMES_MAX names shown per emoji
+ * (the count is exact). */
+#define EMOJI_MAX_LEN       32
+#define REACTION_KINDS_MAX  20
+#define REACTION_NAMES_MAX  32
 
 #define DM_KEY_BYTES   32
 #define DM_NONCE_BYTES 24
@@ -55,12 +67,28 @@ typedef enum {
     ERR_NO_SUCH_USER      = 8,
     ERR_NO_KEY            = 9,
     ERR_RATE_LIMITED      = 10,
+    ERR_NO_SUCH_MESSAGE   = 11,
+    ERR_REACTION_INVALID  = 12,
 } error_code_t;
+
+typedef struct {
+    char emoji[EMOJI_MAX_LEN + 1];
+    uint16_t count;                          /* everybody who reacted */
+    uint8_t shown;                           /* names below (<= REACTION_NAMES_MAX) */
+    char names[REACTION_NAMES_MAX][NAME_MAX_LEN + 1];
+} reaction_t;
 
 typedef struct {
     uint8_t type;
     uint8_t flags;                           /* FLAG_* from frame.h */
-    uint64_t id;                             /* CHAT (0 = not stored), HISTORY_REQ (before) */
+    uint64_t id;                             /* CHAT (0 = not stored), HISTORY_REQ (before), REACT(IONS) */
+    uint64_t reply_to;                       /* MSG, CHAT */
+    char reply_name[NAME_MAX_LEN + 1];       /* CHAT */
+    char reply_text[REPLY_PREVIEW_MAX + 1];  /* CHAT */
+    char emoji[EMOJI_MAX_LEN + 1];           /* REACT */
+    uint8_t on;                              /* REACT: 1 add, 0 remove */
+    uint8_t reaction_count;                  /* REACTIONS */
+    reaction_t reactions[REACTION_KINDS_MAX];/* REACTIONS */
     uint64_t timestamp;                      /* CHAT, DM_RECV */
     uint16_t limit;                          /* HISTORY_REQ */
     uint8_t more;                            /* HISTORY_END: older messages exist */

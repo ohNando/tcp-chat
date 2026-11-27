@@ -16,7 +16,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* 2: CHAT carries a message id; HISTORY_REQ / HISTORY_END added. */
+/* 2: CHAT carries a message id and a reply; HISTORY_REQ / HISTORY_END,
+ * REACT / REACTIONS added. */
 #define FRAME_VERSION      2
 #define FRAME_HEADER_SIZE  12
 #define FRAME_MAX_PAYLOAD  (64 * 1024)
@@ -34,6 +35,7 @@ typedef enum {
     FT_KEY       = 0x08,
     FT_DM        = 0x09,
     FT_HISTORY_REQ = 0x0A,
+    FT_REACT     = 0x0B,
 
     /* server -> client */
     FT_WELCOME   = 0x81,
@@ -46,6 +48,7 @@ typedef enum {
     FT_PEER_KEY  = 0x88,
     FT_DM_RECV   = 0x89,
     FT_HISTORY_END = 0x8A,
+    FT_REACTIONS = 0x8B,
 } frame_type_t;
 
 /* Frame flags (header byte 2). Unknown flags are ignored by receivers. */

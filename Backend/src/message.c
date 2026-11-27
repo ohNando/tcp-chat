@@ -36,15 +36,45 @@ static void encode_payload(const message_t* m, bytebuf_t* b) {
         case FT_LEAVE:
             bb_put_str(b, m->name);
             break;
-        case FT_MSG:
         case FT_WELCOME:
             bb_put_str(b, m->text);
+            break;
+        case FT_MSG:
+            bb_put_str(b, m->text);
+            bb_put_u64(b, m->reply_to);
             break;
         case FT_CHAT:
             bb_put_u64(b, m->id);
             bb_put_u64(b, m->timestamp);
             bb_put_str(b, m->name);
             bb_put_str(b, m->text);
+            bb_put_u64(b, m->reply_to);
+            bb_put_str(b, m->reply_name);
+            bb_put_str(b, m->reply_text);
+            break;
+        case FT_REACT:
+            bb_put_u64(b, m->id);
+            bb_put_str(b, m->emoji);
+            bb_put_u8(b, m->on ? 1 : 0);
+            break;
+        case FT_REACTIONS:
+            if (m->reaction_count > REACTION_KINDS_MAX) {
+                b->error = 1;
+                break;
+            }
+            bb_put_u64(b, m->id);
+            bb_put_u8(b, m->reaction_count);
+            for (uint8_t i = 0; i < m->reaction_count; i++) {
+                const reaction_t* r = &m->reactions[i];
+                if (r->shown > REACTION_NAMES_MAX) {
+                    b->error = 1;
+                    break;
+                }
+                bb_put_str(b, r->emoji);
+                bb_put_u16(b, r->count);
+                bb_put_u8(b, r->shown);
+                for (uint8_t k = 0; k < r->shown; k++) bb_put_str(b, r->names[k]);
+            }
             break;
         case FT_USERS:
             if (m->user_count > USERS_MAX) {
@@ -128,15 +158,45 @@ static void decode_payload(message_t* m, bytebuf_t* b) {
         case FT_LEAVE:
             bb_get_str(b, m->name, sizeof(m->name));
             break;
-        case FT_MSG:
         case FT_WELCOME:
             bb_get_str(b, m->text, sizeof(m->text));
+            break;
+        case FT_MSG:
+            bb_get_str(b, m->text, sizeof(m->text));
+            bb_get_u64(b, &m->reply_to);
             break;
         case FT_CHAT:
             bb_get_u64(b, &m->id);
             bb_get_u64(b, &m->timestamp);
             bb_get_str(b, m->name, sizeof(m->name));
             bb_get_str(b, m->text, sizeof(m->text));
+            bb_get_u64(b, &m->reply_to);
+            bb_get_str(b, m->reply_name, sizeof(m->reply_name));
+            bb_get_str(b, m->reply_text, sizeof(m->reply_text));
+            break;
+        case FT_REACT:
+            bb_get_u64(b, &m->id);
+            bb_get_str(b, m->emoji, sizeof(m->emoji));
+            bb_get_u8(b, &m->on);
+            break;
+        case FT_REACTIONS:
+            bb_get_u64(b, &m->id);
+            bb_get_u8(b, &m->reaction_count);
+            if (m->reaction_count > REACTION_KINDS_MAX) {
+                b->error = 1;
+                break;
+            }
+            for (uint8_t i = 0; i < m->reaction_count && !b->error; i++) {
+                reaction_t* r = &m->reactions[i];
+                bb_get_str(b, r->emoji, sizeof(r->emoji));
+                bb_get_u16(b, &r->count);
+                bb_get_u8(b, &r->shown);
+                if (r->shown > REACTION_NAMES_MAX) {
+                    b->error = 1;
+                    break;
+                }
+                for (uint8_t k = 0; k < r->shown && !b->error; k++) bb_get_str(b, r->names[k], sizeof(r->names[k]));
+            }
             break;
         case FT_USERS:
             bb_get_u16(b, &m->user_count);

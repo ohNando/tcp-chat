@@ -179,6 +179,80 @@ TEST(history_frames_round_trip) {
     CHECK_EQ_INT(out.flags, FLAG_HISTORY | FLAG_PAGE);
 }
 
+TEST(replies_round_trip) {
+    message_init(&in, FT_MSG);
+    strcpy(in.text, "aynen");
+    in.reply_to = 42;
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK(out.reply_to == 42);
+
+    message_init(&in, FT_CHAT);
+    in.id = 43;
+    strcpy(in.name, "veli");
+    strcpy(in.text, "aynen");
+    in.reply_to = 42;
+    strcpy(in.reply_name, "ali");
+    strcpy(in.reply_text, "yarın görüşelim mi?");
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK(out.reply_to == 42);
+    CHECK_EQ_STR(out.reply_name, "ali");
+    CHECK_EQ_STR(out.reply_text, "yarın görüşelim mi?");
+}
+
+TEST(reactions_round_trip) {
+    message_init(&in, FT_REACT);
+    in.id = 7;
+    strcpy(in.emoji, "👍");
+    in.on = 1;
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK(out.id == 7);
+    CHECK_EQ_STR(out.emoji, "👍");
+    CHECK_EQ_INT(out.on, 1);
+
+    message_init(&in, FT_REACTIONS);
+    in.id = 7;
+    in.reaction_count = 2;
+    strcpy(in.reactions[0].emoji, "👍");
+    in.reactions[0].count = 2;
+    in.reactions[0].shown = 2;
+    strcpy(in.reactions[0].names[0], "ali");
+    strcpy(in.reactions[0].names[1], "veli");
+    strcpy(in.reactions[1].emoji, "😂");
+    in.reactions[1].count = 100; /* more than the names shown */
+    in.reactions[1].shown = 1;
+    strcpy(in.reactions[1].names[0], "ayşe");
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_INT(out.reaction_count, 2);
+    CHECK_EQ_STR(out.reactions[0].names[1], "veli");
+    CHECK_EQ_INT(out.reactions[1].count, 100);
+    CHECK_EQ_STR(out.reactions[1].names[0], "ayşe");
+
+    /* An empty list clears a message's reactions. */
+    message_init(&in, FT_REACTIONS);
+    in.id = 7;
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_INT(out.reaction_count, 0);
+}
+
+TEST(reactions_limits_are_enforced) {
+    message_init(&in, FT_REACTIONS);
+    in.reaction_count = REACTION_KINDS_MAX + 1;
+    CHECK_EQ_INT(message_encode(&in, 0, wire, sizeof(wire)), -1);
+
+    message_init(&in, FT_REACTIONS);
+    in.id = 1;
+    int n = message_encode(&in, 0, wire, sizeof(wire));
+    wire[FRAME_HEADER_SIZE + 8] = REACTION_KINDS_MAX + 1; /* patch the group count */
+    CHECK_EQ_INT(message_decode(wire, (size_t)n, &out, NULL), -1);
+
+    message_init(&in, FT_REACT);
+    memset(in.emoji, 'x', EMOJI_MAX_LEN);
+    in.emoji[EMOJI_MAX_LEN] = '\0';
+    n = message_encode(&in, 0, wire, sizeof(wire));
+    CHECK(n > 0);
+    CHECK_EQ_INT(message_decode(wire, (size_t)n, &out, NULL), 0);
+}
+
 TEST(typing_round_trips) {
     message_init(&in, FT_TYPING);
     in.active = 1;
@@ -255,5 +329,8 @@ int main(void) {
     RUN(decode_rejects_too_many_users);
     RUN(encode_fails_when_buffer_too_small);
     RUN(history_frames_round_trip);
+    RUN(replies_round_trip);
+    RUN(reactions_round_trip);
+    RUN(reactions_limits_are_enforced);
     return TEST_REPORT();
 }
