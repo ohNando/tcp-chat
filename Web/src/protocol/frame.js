@@ -31,6 +31,7 @@ export const FT = Object.freeze({
   KEY: 0x08,
   DM: 0x09,
   HISTORY_REQ: 0x0a,
+  REACT: 0x0b,
   // server -> client
   WELCOME: 0x81,
   CHAT: 0x82,
@@ -42,6 +43,7 @@ export const FT = Object.freeze({
   PEER_KEY: 0x88,
   DM_RECV: 0x89,
   HISTORY_END: 0x8a,
+  REACTIONS: 0x8b,
 })
 
 // Frame flags (header byte 2). Unknown flags are ignored.
@@ -49,6 +51,13 @@ export const FLAG = Object.freeze({
   HISTORY: 0x01, // CHAT replayed from history, not live
   PAGE: 0x02, // CHAT answering a HISTORY_REQ (an older page)
 })
+
+// Replies carry a preview of the quoted message (Backend REPLY_PREVIEW_MAX).
+export const REPLY_PREVIEW_MAX = 120
+// Reactions (Backend EMOJI_MAX_LEN, REACTION_KINDS_MAX, REACTION_NAMES_MAX).
+export const EMOJI_MAX_LEN = 32
+export const REACTION_KINDS_MAX = 20
+export const REACTION_NAMES_MAX = 32
 
 // At most this many messages per history page (Backend STORE_PAGE_MAX).
 export const HISTORY_PAGE_MAX = 100
@@ -64,6 +73,8 @@ export const ERR = Object.freeze({
   NO_SUCH_USER: 8,
   NO_KEY: 9,
   RATE_LIMITED: 10,
+  NO_SUCH_MESSAGE: 11,
+  REACTION_INVALID: 12,
 })
 
 const KNOWN_TYPES = new Set(Object.values(FT))
@@ -183,15 +194,38 @@ function writePayload(w, m) {
     case FT.LEAVE:
       w.str(m.name, NAME_MAX_LEN)
       break
-    case FT.MSG:
     case FT.WELCOME:
       w.str(m.text, TEXT_MAX_LEN)
+      break
+    case FT.MSG:
+      w.str(m.text, TEXT_MAX_LEN)
+      w.u64(m.replyTo ?? 0)
       break
     case FT.CHAT:
       w.u64(m.id ?? 0)
       w.u64(m.timestamp)
       w.str(m.name, NAME_MAX_LEN)
       w.str(m.text, TEXT_MAX_LEN)
+      w.u64(m.replyTo ?? 0)
+      w.str(m.replyName ?? '', NAME_MAX_LEN)
+      w.str(m.replyText ?? '', REPLY_PREVIEW_MAX)
+      break
+    case FT.REACT:
+      w.u64(m.id)
+      w.str(m.emoji, EMOJI_MAX_LEN)
+      w.u8(m.on ? 1 : 0)
+      break
+    case FT.REACTIONS:
+      if (m.reactions.length > REACTION_KINDS_MAX) throw new ProtocolError('too many reactions')
+      w.u64(m.id)
+      w.u8(m.reactions.length)
+      for (const r of m.reactions) {
+        if (r.names.length > REACTION_NAMES_MAX) throw new ProtocolError('too many names')
+        w.str(r.emoji, EMOJI_MAX_LEN)
+        w.u16(r.count)
+        w.u8(r.names.length)
+        for (const n of r.names) w.str(n, NAME_MAX_LEN)
+      }
       break
     case FT.USERS:
       if (m.users.length > USERS_MAX) throw new ProtocolError('too many users')
@@ -251,16 +285,43 @@ function readPayload(r, type) {
     case FT.LEAVE:
       m.name = r.str(NAME_MAX_LEN)
       break
-    case FT.MSG:
     case FT.WELCOME:
       m.text = r.str(TEXT_MAX_LEN)
+      break
+    case FT.MSG:
+      m.text = r.str(TEXT_MAX_LEN)
+      m.replyTo = Number(r.u64())
       break
     case FT.CHAT:
       m.id = Number(r.u64()) // 0 = the server could not store it
       m.timestamp = Number(r.u64())
       m.name = r.str(NAME_MAX_LEN)
       m.text = r.str(TEXT_MAX_LEN)
+      m.replyTo = Number(r.u64()) // 0 = not a reply
+      m.replyName = r.str(NAME_MAX_LEN)
+      m.replyText = r.str(REPLY_PREVIEW_MAX)
       break
+    case FT.REACT:
+      m.id = Number(r.u64())
+      m.emoji = r.str(EMOJI_MAX_LEN)
+      m.on = r.u8() !== 0
+      break
+    case FT.REACTIONS: {
+      m.id = Number(r.u64())
+      const n = r.u8()
+      if (n > REACTION_KINDS_MAX) throw new ProtocolError('too many reactions')
+      m.reactions = []
+      for (let i = 0; i < n; i++) {
+        const emoji = r.str(EMOJI_MAX_LEN)
+        const count = r.u16()
+        const k = r.u8()
+        if (k > REACTION_NAMES_MAX) throw new ProtocolError('too many names')
+        const names = []
+        for (let j = 0; j < k; j++) names.push(r.str(NAME_MAX_LEN))
+        m.reactions.push({ emoji, count, names })
+      }
+      break
+    }
     case FT.USERS: {
       const count = r.u16()
       if (count > USERS_MAX) throw new ProtocolError('too many users')

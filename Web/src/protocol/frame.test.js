@@ -101,3 +101,25 @@ test('frames from the old protocol version are refused', () => {
   frame[0] = 1
   assert.throws(() => decodeMessage(frame), ProtocolError)
 })
+
+test('replies and reactions round-trip', () => {
+  assert.equal(roundTrip({ type: FT.MSG, text: 'aynen', replyTo: 42 }).replyTo, 42)
+  assert.equal(roundTrip({ type: FT.MSG, text: 'yeni' }).replyTo, 0)
+  const chat = roundTrip({ type: FT.CHAT, id: 43, timestamp: 1, name: 'veli', text: 'aynen',
+                           replyTo: 42, replyName: 'ali', replyText: 'yarın?' })
+  assert.deepEqual([chat.replyTo, chat.replyName, chat.replyText], [42, 'ali', 'yarın?'])
+
+  const react = roundTrip({ type: FT.REACT, id: 7, emoji: '👍', on: true })
+  assert.deepEqual([react.id, react.emoji, react.on], [7, '👍', true])
+
+  const reactions = [{ emoji: '👍', count: 2, names: ['ali', 'veli'] }, { emoji: '😂', count: 100, names: ['ayşe'] }]
+  assert.deepEqual(roundTrip({ type: FT.REACTIONS, id: 7, reactions }).reactions, reactions)
+})
+
+test('reaction limits are enforced', () => {
+  const many = Array.from({ length: 21 }, (_, i) => ({ emoji: `e${i}`, count: 1, names: ['a'] }))
+  assert.throws(() => encodeMessage({ type: FT.REACTIONS, id: 1, reactions: many }), ProtocolError)
+  const frame = encodeMessage({ type: FT.REACTIONS, id: 1, reactions: [] })
+  frame[FRAME_HEADER_SIZE + 8] = 21 // patch the group count
+  assert.throws(() => decodeMessage(frame), ProtocolError)
+})
