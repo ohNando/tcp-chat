@@ -274,6 +274,55 @@ step('users request lists both members', async () => {
   assert.deepEqual((await bob.expect(FT.USERS)).users, ['alice', 'bob'])
 })
 
+let quoted // the message replied to and reacted on below
+step('a reply carries a preview of the quoted message', async () => {
+  alice.send({ type: FT.MSG, text: 'yarın görüşelim mi?' })
+  quoted = await alice.expect(FT.CHAT)
+  await bob.expect(FT.CHAT)
+  bob.send({ type: FT.MSG, text: 'olur', replyTo: quoted.id })
+  for (const c of [alice, bob]) {
+    const r = await c.expect(FT.CHAT)
+    assert.deepEqual([r.text, r.replyTo, r.replyName, r.replyText], ['olur', quoted.id, 'alice', 'yarın görüşelim mi?'])
+  }
+  // A reply to a message that does not exist is just a message.
+  bob.send({ type: FT.MSG, text: 'boşa', replyTo: 999999 })
+  assert.deepEqual([(await alice.expect(FT.CHAT)).replyTo, (await bob.expect(FT.CHAT)).replyTo], [0, 0])
+})
+
+step('reactions are grouped and sent to everybody', async () => {
+  bob.send({ type: FT.REACT, id: quoted.id, emoji: '👍', on: true })
+  for (const c of [alice, bob])
+    assert.deepEqual((await c.expect(FT.REACTIONS)).reactions, [{ emoji: '👍', count: 1, names: ['bob'] }])
+  alice.send({ type: FT.REACT, id: quoted.id, emoji: '👍', on: true })
+  const two = await bob.expect(FT.REACTIONS)
+  assert.deepEqual([two.id, two.reactions[0].count, two.reactions[0].names], [quoted.id, 2, ['bob', 'alice']])
+  await alice.expect(FT.REACTIONS)
+  bob.send({ type: FT.REACT, id: quoted.id, emoji: '👍', on: false })
+  assert.deepEqual((await alice.expect(FT.REACTIONS)).reactions[0].names, ['alice'])
+  await bob.expect(FT.REACTIONS)
+
+  bob.send({ type: FT.REACT, id: quoted.id, emoji: 'a b', on: true })
+  assert.equal((await bob.expect(FT.ERR)).code, ERR.REACTION_INVALID)
+  bob.send({ type: FT.REACT, id: 999999, emoji: '👍', on: true })
+  assert.equal((await bob.expect(FT.ERR)).code, ERR.NO_SUCH_MESSAGE)
+})
+
+step('history brings replies and reactions along', async () => {
+  const henry = new WsClient('henry').connect()
+  await henry.expect('established')
+  henry.send({ type: FT.NAME, name: 'henry' })
+  const seen = []
+  for (let m; (m = await henry.next()).type !== FT.HISTORY_END;) seen.push(m)
+  const i = seen.findIndex((m) => m.type === FT.CHAT && m.id === quoted.id)
+  assert.deepEqual([seen[i + 1].type, seen[i + 1].flags, seen[i + 1].reactions[0].emoji],
+                   [FT.REACTIONS, FLAG.HISTORY, '👍'], 'reactions right after their message')
+  assert.ok(seen.some((m) => m.type === FT.CHAT && m.replyTo === quoted.id && m.replyName === 'alice'))
+  henry.send({ type: FT.QUIT }, true)
+  await henry.waitFor('closed')
+  await alice.waitFor(FT.LEAVE)
+  await bob.waitFor(FT.LEAVE)
+})
+
 step('private messages are end-to-end encrypted', async () => {
   const aliceKey = sodium.crypto_box_keypair()
   const bobKey = sodium.crypto_box_keypair()
@@ -327,7 +376,7 @@ step('a client that answers pings stays connected past the timeout', async () =>
 })
 
 step('older messages come page by page', async () => {
-  // 4 chats so far + 60 = 64 in the store.
+  // 7 chats so far + 60 = 67 in the store.
   for (let i = 1; i <= 60; i++) alice.send({ type: FT.MSG, text: `bulk ${i}` })
   for (let i = 1; i <= 60; i++) await alice.expect(FT.CHAT)
 
@@ -343,11 +392,12 @@ step('older messages come page by page', async () => {
 
   frank.send({ type: FT.HISTORY_REQ, beforeId: recent[0].id, limit: 50 })
   const older = [await frank.waitFor(FT.CHAT)] // after USERS and PEER_KEY
+  const reactions = []
   let m
-  while ((m = await frank.next()).type === FT.CHAT) older.push(m)
-  assert.equal(m.type, FT.HISTORY_END)
+  while ((m = await frank.next()).type !== FT.HISTORY_END) (m.type === FT.CHAT ? older : reactions).push(m)
   assert.deepEqual([m.more, m.flags], [false, FLAG.HISTORY | FLAG.PAGE])
-  assert.equal(older.length, 14)
+  assert.equal(older.length, 17)
+  assert.deepEqual(reactions.map((r) => [r.type, r.flags]), [[FT.REACTIONS, FLAG.HISTORY | FLAG.PAGE]])
   assert.equal(older[0].text, 'merhaba from the browser 🌍')
   assert.ok(older.every((c) => c.flags === (FLAG.HISTORY | FLAG.PAGE)))
   assert.ok(older.at(-1).id < recent[0].id, 'no overlap with what frank already has')
