@@ -429,6 +429,21 @@ input[type='text']:focus {
   outline: none;
 }
 
+/* Formatting inside messages. */
+.bubble-text code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  font-size: 0.88em;
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.bubble-text a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Time sits at the bottom right, on the last line when there is room. */
 .bubble-time {
   float: right;

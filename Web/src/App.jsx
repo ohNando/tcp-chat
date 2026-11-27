@@ -10,6 +10,7 @@ import Avatar from './components/Avatar'
 import SettingsPanel from './components/SettingsPanel'
 import EmojiPicker from './components/EmojiPicker'
 import { nameColor } from './chat/names'
+import { parseFormatting } from './chat/format'
 import { NAME_MAX_LEN, TEXT_MAX_LEN } from './protocol/frame'
 import './App.css'
 
@@ -123,6 +124,18 @@ function UserList({ users, me, keyedPeers, dmTarget, onPick }) {
   )
 }
 
+// Message text with **bold**, *italic*, `code` and links (never HTML).
+function Formatted({ text }) {
+  return parseFormatting(text).map((s, i) => {
+    let node = s.text
+    if (s.href) node = <a href={s.href} target="_blank" rel="noopener noreferrer">{node}</a>
+    if (s.code) node = <code>{node}</code>
+    if (s.italic) node = <em>{node}</em>
+    if (s.bold) node = <strong>{node}</strong>
+    return <span key={i}>{node}</span>
+  })
+}
+
 function Bubble({ item }) {
   const { m, first, last } = item
   const dm = m.kind === 'dm'
@@ -135,7 +148,7 @@ function Bubble({ item }) {
       <div className={`bubble${dm ? ' dm' : ''}`}>
         {showName && <div className="bubble-name" style={{ color: nameColor(m.name) }}>{m.name}</div>}
         {dm && <div className="bubble-dm">🔒 Private {m.own ? `to ${m.to}` : `from ${m.name}`}</div>}
-        <span className="bubble-text">{m.text}</span>
+        <span className="bubble-text"><Formatted text={m.text} /></span>
         <span className="bubble-time">{formatTime(m.ts)}</span>
       </div>
     </div>
