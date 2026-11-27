@@ -19,6 +19,8 @@ are a gentle start. See [CONTRIBUTING.md](../CONTRIBUTING.md).
   size, compact mode, emoji picker, unread count and notifications. The
   desktop app matches the web client's fonts, sizes and layout. Screenshots
   and READMEs are up to date.
+- **Message formatting** ([#7](https://github.com/ohNando/tcp-chat/issues/7)):
+  bold, italic, code and links on web and desktop.
 - **Persistent history** ([#1](https://github.com/ohNando/tcp-chat/issues/1)):
   room messages in SQLite with stable ids; older messages load when
   scrolling up.
@@ -39,9 +41,9 @@ are a gentle start. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 ### Messaging
 
 4. [ ] [#4](https://github.com/ohNando/tcp-chat/issues/4) Replies (quote a message) and reactions (👍 ❤️ 😂).
+       Done in the web client; the desktop app still needs the UI.
 5. [ ] [#5](https://github.com/ohNando/tcp-chat/issues/5) Edit and delete messages.
 6. [ ] [#6](https://github.com/ohNando/tcp-chat/issues/6) File and image sharing: encrypted, sent in chunks, image previews.
-7. [ ] [#7](https://github.com/ohNando/tcp-chat/issues/7) Light formatting: `**bold**`, `` `code` ``, clickable links.
 8. [ ] [#8](https://github.com/ohNando/tcp-chat/issues/8) Delivered / read marks for DMs.
 9. [ ] [#9](https://github.com/ohNando/tcp-chat/issues/9) Search in messages.
 

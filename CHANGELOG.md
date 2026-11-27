@@ -14,6 +14,10 @@ change between minor versions). Planned work is in
   `-H` retention in days). Newcomers get the last 50 messages.
 - Loading older messages: scroll up in the web and desktop clients, or use
   `/history` in the terminal client.
+- Message formatting: `**bold**`, `*italic*` / `_italic_`, `` `code` `` and
+  http(s) links, the same in the web and desktop clients (shared test cases).
+- Replies with a quote and emoji reactions in the web client. The desktop
+  app shows these messages but cannot reply or react yet.
 - Flood protection: a token bucket per connection (`-r`, 5 frames/s with
   bursts of 20 by default). Clients that keep flooding are disconnected
   (error code 10, `RATE_LIMITED`).
@@ -22,8 +26,9 @@ change between minor versions). Planned work is in
 
 ### Changed
 
-- Protocol version 2: `CHAT` carries a stable message id. New
-  `HISTORY_REQ` / `HISTORY_END` frames and the `PAGE` flag. Clients of
+- Protocol version 2: `CHAT` carries a stable message id and replies; `MSG`
+  can answer a message. New `HISTORY_REQ` / `HISTORY_END`, `REACT` /
+  `REACTIONS` frames and the `PAGE` flag. Clients of
   version 0.4 cannot talk to this server.
 
 ## [0.4.0] - 2026-11-26
