@@ -169,7 +169,7 @@ static void handle_chat(conn_t* c, const message_t* in) {
     memcpy(out.name, c->name, sizeof(out.name));
     memcpy(out.text, in->text, sizeof(out.text));
     /* Saved first, so the broadcast carries the stored id. */
-    out.id = store_add(&store, out.timestamp, out.name, out.text);
+    out.id = store_add(&store, out.timestamp, out.name, out.text, 0);
 
     /* Sender included: the server is the single source of truth, so
      * clients render their own messages only when they come back. */

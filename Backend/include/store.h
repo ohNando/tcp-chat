@@ -31,6 +31,13 @@ typedef struct {
     sqlite3_stmt* insert;
     sqlite3_stmt* page;
     sqlite3_stmt* prune;
+    sqlite3_stmt* prune_reactions;
+    sqlite3_stmt* preview;
+    sqlite3_stmt* kinds;          /* distinct emoji on a message */
+    sqlite3_stmt* has_kind;
+    sqlite3_stmt* react_add;
+    sqlite3_stmt* react_del;
+    sqlite3_stmt* reactions;
     int retention_days;       /* 0 = keep forever */
     int in_tx;                /* a transaction is open (see store_flush) */
 } store_t;
@@ -40,6 +47,9 @@ typedef struct {
     uint64_t timestamp;
     char name[NAME_MAX_LEN + 1];
     char text[TEXT_MAX_LEN + 1];
+    uint64_t reply_to;                       /* 0 = not a reply */
+    char reply_name[NAME_MAX_LEN + 1];       /* "" if the quoted message is gone */
+    char reply_text[REPLY_PREVIEW_MAX + 1];
 } stored_message_t;
 
 /* Opens (creating if needed) the database at `path`; ":memory:" keeps
@@ -51,7 +61,22 @@ void store_close(store_t* s);
  * (the message is still delivered, just not kept). Messages are grouped
  * into one transaction until store_flush(): one commit per event-loop turn
  * instead of one per message. */
-uint64_t store_add(store_t* s, uint64_t timestamp, const char* name, const char* text);
+uint64_t store_add(store_t* s, uint64_t timestamp, const char* name, const char* text, uint64_t reply_to);
+
+/* The sender and a preview (at most REPLY_PREVIEW_MAX bytes, cut at a
+ * character boundary) of message `id`. Returns 1, or 0 if it does not
+ * exist. */
+int store_preview(store_t* s, uint64_t id, char name[NAME_MAX_LEN + 1], char text[REPLY_PREVIEW_MAX + 1]);
+
+/* Adds (on) or removes `name`'s `emoji` reaction to message `id`.
+ * Returns 0, STORE_NO_MESSAGE, STORE_TOO_MANY_KINDS or -1 on error. */
+#define STORE_NO_MESSAGE     (-2)
+#define STORE_TOO_MANY_KINDS (-3)
+int store_react(store_t* s, uint64_t id, const char* name, const char* emoji, int on);
+
+/* Fills a REACTIONS message with the reactions to message `id`, emoji in
+ * the order they were first used. Returns the number of emoji. */
+int store_reactions(store_t* s, uint64_t id, message_t* out);
 
 /* Calls `cb` for up to `limit` messages older than `before_id` (0 = the
  * newest), oldest first. Sets *more when even older messages exist.
