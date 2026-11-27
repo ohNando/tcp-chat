@@ -133,7 +133,7 @@ truncated payloads and trailing bytes are all rejected.
 | Type | Code | Payload |
 |---|---|---|
 | `NAME` | `0x01` | `str name` |
-| `MSG` | `0x02` | `str text` |
+| `MSG` | `0x02` | `str text` · `u64 reply_to` (0 = not a reply) |
 | `USERS_REQ` | `0x03` | empty |
 | `QUIT` | `0x04` | empty |
 | `PING` | `0x05` | empty |
@@ -142,6 +142,7 @@ truncated payloads and trailing bytes are all rejected.
 | `KEY` | `0x08` | `key[32]`: the user's X25519 public key for private messages |
 | `DM` | `0x09` | `str to` · `nonce[24]` · `u16 len` · `box[len]` |
 | `HISTORY_REQ` | `0x0A` | `u64 before_id` · `u16 limit`: messages older than `before_id` (0 = the newest), at most 100 |
+| `REACT` | `0x0B` | `u64 msg_id` · `str emoji` · `u8 on` (1 = add, 0 = remove) |
 
 `PING` and `PONG` work in both directions: the receiver of a `PING`
 answers with a `PONG`.
@@ -159,7 +160,7 @@ forever. Clients must answer with `PONG`; any other traffic also counts.
 | Type | Code | Payload |
 |---|---|---|
 | `WELCOME` | `0x81` | `str text` |
-| `CHAT` | `0x82` | `u64 id` · `u64 timestamp_ms` · `str name` · `str text` |
+| `CHAT` | `0x82` | `u64 id` · `u64 timestamp_ms` · `str name` · `str text` · `u64 reply_to` · `str reply_name` · `str reply_text` |
 | `JOIN` | `0x83` | `str name` |
 | `LEAVE` | `0x84` | `str name` |
 | `USERS` | `0x85` | `u16 count` · `count × str name` |
@@ -168,6 +169,7 @@ forever. Clients must answer with `PONG`; any other traffic also counts.
 | `PEER_KEY` | `0x88` | `str name` · `key[32]` |
 | `DM_RECV` | `0x89` | `u64 timestamp_ms` · `str from` · `str to` · `nonce[24]` · `u16 len` · `box[len]` |
 | `HISTORY_END` | `0x8A` | `u8 more`: ends a batch of history; `more = 1` if even older messages exist |
+| `REACTIONS` | `0x8B` | `u64 msg_id` · `u8 n` · `n × (str emoji · u16 count · u8 k · k × str name)` |
 
 ### History
 
@@ -184,6 +186,26 @@ message. Private messages are never stored: the server only relays them.
   `HISTORY | PAGE`, oldest first, then `HISTORY_END` with `PAGE`.
 - `more = 0` in `HISTORY_END` means the client has reached the beginning
   of the chat.
+
+### Replies and reactions
+
+Both work on stored room messages, by id. Private messages are not stored,
+so they have neither.
+
+- **Replies:** a `MSG` with `reply_to` set answers that message. The server
+  adds the quoted message's sender and a preview (its first 120 bytes, never
+  cut inside a character) to the `CHAT`, so a client can show the quote
+  even if it never loaded the original. Replying to a message that does not
+  exist sends a normal message. If the quoted message is deleted later
+  (`-H` retention), `reply_name` is empty.
+- **Reactions:** `REACT` adds or removes the sender's reaction: one short
+  emoji, at most 32 bytes of UTF-8 without spaces or control characters.
+  After every change the server sends the message's full reaction list as
+  `REACTIONS` to everybody: each emoji with its exact count and up to 32
+  names, in the order the emoji were first used. A message has at most 20
+  different emoji, and an empty list means no reactions are left.
+- **History:** a stored message with reactions is followed by its
+  `REACTIONS`, carrying the same `HISTORY` / `PAGE` flags as the `CHAT`.
 
 The server forwards a member's `TYPING` to everybody else as
 `USER_TYPING`. Clients send `active = 1` at most every 2 seconds while the
@@ -204,6 +226,8 @@ hides the indicator if it is not refreshed within 5 seconds.
 | 8 | `NO_SUCH_USER` | a `DM` names someone who is not in the room |
 | 9 | `NO_KEY` | a `DM` when the sender or the recipient has not sent `KEY` yet |
 | 10 | `RATE_LIMITED` | the client sends too fast (see below); the frame was dropped |
+| 11 | `NO_SUCH_MESSAGE` | a `REACT` names a message the server does not have |
+| 12 | `REACTION_INVALID` | not a valid reaction, or the message already has 20 different ones |
 
 ### Flood protection
 
