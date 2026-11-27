@@ -196,6 +196,29 @@ await step('scrolling to the top loads older messages', async () => {
   assert.ok(await other.eval(`document.querySelector('.messages-box').scrollTop`) > 100)
 })
 
+await step('a reply quotes its message and reactions reach both tabs', async () => {
+  // Mehmet (second tab) answers Ayşe's last message...
+  await other.eval(`([...document.querySelectorAll('.msg-row')].findLast(r =>
+    r.textContent.includes('yığın 60')).querySelector('button[title=Reply]').click(), true)`)
+  await other.waitFor(`${textOf('.reply-bar')}.includes('Replying to Ayşe')`)
+  await other.type('.input-form input', 'cevabım bu')
+  await other.click('.input-form button[type=submit]')
+  const reply = `[...document.querySelectorAll('.msg-row')].findLast(r => r.textContent.includes('cevabım bu'))`
+  await ff.waitFor(`(${reply}?.querySelector('.bubble-quote')?.textContent ?? '').includes('yığın 60')`)
+  assert.equal(await other.eval(`!!document.querySelector('.reply-bar')`), false, 'the bar closes after sending')
+
+  // ...and Ayşe reacts to the reply.
+  await ff.eval(`(${reply}.querySelector('button[title=React]').click(), true)`)
+  await ff.eval(`([...${reply}.querySelectorAll('.quick-reactions button')].find(b => b.textContent === '👍').click(), true)`)
+  await other.waitFor(`(${reply}?.querySelector('.reaction')?.textContent ?? '').includes('👍 1')`)
+  assert.equal(await other.eval(`${reply}.querySelector('.reaction').title`), 'Ayşe')
+  assert.equal(await ff.eval(`${reply}.querySelector('.reaction').classList.contains('mine')`), true)
+
+  // Clicking her own chip takes it back.
+  await ff.eval(`(${reply}.querySelector('.reaction').click(), true)`)
+  await other.waitFor(`!${reply}.querySelector('.reaction')`)
+})
+
 await ff.close()
 server.kill('SIGINT')
 await new Promise((resolve) => server.on('exit', resolve))
