@@ -70,6 +70,17 @@ await step('a sent message comes back from the server', async () => {
   assert.equal(await ff.eval(`!!document.querySelector('.bubble b')`), false)
 })
 
+await step('message formatting is rendered, links open safely', async () => {
+  await ff.type('.input-form input', '**kalın** ve `kod` https://example.com/a')
+  await ff.click('.input-form button[type=submit]')
+  await ff.waitFor(`!!document.querySelector('.bubble-text strong')`)
+  assert.equal(await ff.eval(`document.querySelector('.bubble-text strong').textContent`), 'kalın')
+  assert.equal(await ff.eval(`document.querySelector('.bubble-text code').textContent`), 'kod')
+  const link = await ff.eval(`(() => { const a = document.querySelector('.bubble-text a')
+    return [a.getAttribute('href'), a.target, a.rel].join(' ') })()`)
+  assert.equal(link, 'https://example.com/a _blank noopener noreferrer')
+})
+
 const textOf = (sel) => `(document.querySelector('${sel}')?.textContent ?? '')`
 let other
 await step('a second tab sees "is typing" while the first one types', async () => {
