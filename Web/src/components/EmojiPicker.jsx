@@ -10,7 +10,7 @@ const GROUPS = [
 ].map(([name, list]) => [name, list.split(' ')])
 
 /** Popover with common emoji; `onPick(emoji)` inserts it. */
-export default function EmojiPicker({ onPick, onClose }) {
+export default function EmojiPicker({ onPick, onClose, className = '' }) {
   const box = useRef(null)
 
   useEffect(() => {
@@ -27,7 +27,7 @@ export default function EmojiPicker({ onPick, onClose }) {
   }, [onClose])
 
   return (
-    <div className="emoji-picker" ref={box} role="dialog" aria-label="Emoji">
+    <div className={`emoji-picker ${className}`} ref={box} role="dialog" aria-label="Emoji">
       {GROUPS.map(([name, list]) => (
         <div key={name} className="emoji-group">
           <h4>{name}</h4>

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { Status, useChat } from './hooks/useChat'
 import { useSettings } from './theme/useSettings'
@@ -136,21 +136,104 @@ function Formatted({ text }) {
   })
 }
 
-function Bubble({ item }) {
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+
+// One line of the quote, shown in replies and in the "Replying to" bar.
+const oneLine = (text) => text.replace(/\s+/g, ' ')
+
+function Reactions({ list, me, onToggle }) {
+  return (
+    <div className="reactions">
+      {list.map((r) => {
+        const mine = r.names.includes(me)
+        const more = r.count - r.names.length
+        const who = r.names.join(', ') + (more > 0 ? ` and ${more} more` : '')
+        return (
+          <button key={r.emoji} type="button" className={`reaction${mine ? ' mine' : ''}`} title={who}
+                  aria-pressed={mine} onClick={() => onToggle(r.emoji, !mine)}>
+            <span className="reaction-emoji">{r.emoji}</span> {r.count}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+// Reply and react buttons shown when the pointer is over a message.
+function MessageActions({ onReply, onReact }) {
+  const [picking, setPicking] = useState(null) // null | 'quick' | 'all'
+  const pick = (emoji) => {
+    onReact(emoji)
+    setPicking(null)
+  }
+  return (
+    <div className={`msg-actions${picking ? ' open' : ''}`}>
+      <button type="button" className="icon" title="Reply" aria-label="Reply" onClick={onReply}>↩</button>
+      <button type="button" className="icon" title="React" aria-label="React"
+              onClick={() => setPicking((p) => (p ? null : 'quick'))}>😊</button>
+      {picking === 'quick' && (
+        <div className="quick-reactions" role="menu">
+          {QUICK_REACTIONS.map((e) => (
+            <button key={e} type="button" className="emoji" aria-label={e} onClick={() => pick(e)}>{e}</button>
+          ))}
+          <button type="button" className="emoji more" aria-label="More reactions"
+                  onClick={() => setPicking('all')}>+</button>
+        </div>
+      )}
+      {picking === 'all' && (
+        <EmojiPicker className="reaction-picker" onPick={pick} onClose={() => setPicking(null)} />
+      )}
+    </div>
+  )
+}
+
+// Scrolls to a quoted message (if it is loaded) and flashes it.
+function showMessage(serverId) {
+  const el = document.querySelector(`[data-sid="${serverId}"] .bubble`)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  el.classList.remove('flash')
+  void el.offsetWidth // restart the animation
+  el.classList.add('flash')
+}
+
+function Bubble({ item, me, reactions, onReply, onReact }) {
   const { m, first, last } = item
   const dm = m.kind === 'dm'
   const showName = first && !m.own && !dm
+  // Replies and reactions need a stored room message.
+  const actionable = !dm && m.serverId > 0
   const rowClass = ['msg-row', m.own ? 'own' : 'other', first && 'first', last && 'last',
                     m.history && 'history'].filter(Boolean).join(' ')
+  const actions = actionable && (
+    <MessageActions onReply={() => onReply(m)} onReact={(emoji) => onReact(m.serverId, emoji, true)} />
+  )
   return (
-    <div className={rowClass}>
+    <div className={rowClass} data-sid={m.serverId || undefined}>
       {!m.own && (first ? <Avatar name={m.name} /> : <span className="avatar-spacer" />)}
-      <div className={`bubble${dm ? ' dm' : ''}`}>
-        {showName && <div className="bubble-name" style={{ color: nameColor(m.name) }}>{m.name}</div>}
-        {dm && <div className="bubble-dm">🔒 Private {m.own ? `to ${m.to}` : `from ${m.name}`}</div>}
-        <span className="bubble-text"><Formatted text={m.text} /></span>
-        <span className="bubble-time">{formatTime(m.ts)}</span>
+      {m.own && actions}
+      <div className="msg-col">
+        <div className={`bubble${dm ? ' dm' : ''}`}>
+          {showName && <div className="bubble-name" style={{ color: nameColor(m.name) }}>{m.name}</div>}
+          {dm && <div className="bubble-dm">🔒 Private {m.own ? `to ${m.to}` : `from ${m.name}`}</div>}
+          {m.replyTo && (
+            <button type="button" className="bubble-quote" onClick={() => showMessage(m.replyTo.id)}
+                    style={m.own ? undefined : { borderColor: nameColor(m.replyTo.name || '?') }}>
+              <span className="bubble-quote-name"
+                    style={m.own ? undefined : { color: nameColor(m.replyTo.name || '?') }}>
+                {m.replyTo.name || 'Deleted message'}
+              </span>
+              <span className="bubble-quote-text">{oneLine(m.replyTo.text)}</span>
+            </button>
+          )}
+          <span className="bubble-text"><Formatted text={m.text} /></span>
+          <span className="bubble-time">{formatTime(m.ts)}</span>
+        </div>
+        {reactions?.length > 0 && (
+          <Reactions list={reactions} me={me} onToggle={(emoji, on) => onReact(m.serverId, emoji, on)} />
+        )}
       </div>
+      {!m.own && actions}
     </div>
   )
 }
@@ -174,7 +257,7 @@ function ChatBackground({ look }) {
 }
 
 // Messages scroll; older pages are loaded when the user nears the top.
-function MessageList({ messages, hasOlder, loadingOlder, onLoadOlder }) {
+function MessageList({ messages, hasOlder, loadingOlder, onLoadOlder, me, reactions, onReply, onReact }) {
   const box = useRef(null)
   const atBottom = useRef(true)
   const firstId = useRef(null)
@@ -210,6 +293,18 @@ function MessageList({ messages, hasOlder, loadingOlder, onLoadOlder }) {
     lastId.current = last?.id ?? null
   }, [messages])
 
+  // The box gets shorter when a bar opens below it (reply, private
+  // message): stay at the bottom if that is where the user was.
+  useEffect(() => {
+    const el = box.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   const items = groupMessages(messages)
   return (
     <div className="messages-box" ref={box} onScroll={onScroll}>
@@ -230,7 +325,8 @@ function MessageList({ messages, hasOlder, loadingOlder, onLoadOlder }) {
               <span>{it.m.text}</span>
             </div>
           )
-        return <Bubble key={it.m.id} item={it} />
+        return <Bubble key={it.m.id} item={it} me={me} reactions={reactions[it.m.serverId]}
+                       onReply={onReply} onReact={onReact} />
       })}
     </div>
   )
@@ -245,8 +341,9 @@ function typingText(names) {
 
 function ChatScreen({ status, me, messages, users, typing, keyedPeers, error, reconnectIn,
                       onSend, onSendDm, safetyWith, onTyping, onDismissError, onOpenSettings, look,
-                      history }) {
+                      history, reactions, onReact }) {
   const [input, setInput] = useState('')
+  const [replyTo, setReplyTo] = useState(null) // the message being answered
   const [dmTarget, setDmTarget] = useState(null)
   const [emojiOpen, setEmojiOpen] = useState(false)
   const inputRef = useRef(null)
@@ -257,7 +354,16 @@ function ChatScreen({ status, me, messages, users, typing, keyedPeers, error, re
     e.preventDefault()
     const text = input.trim()
     if (!text) return
-    if (target ? onSendDm(target, text) : onSend(text)) setInput('')
+    if (target ? onSendDm(target, text) : onSend(text, replyTo?.serverId ?? 0)) {
+      setInput('')
+      setReplyTo(null)
+    }
+  }
+
+  const startReply = (m) => {
+    setDmTarget(null) // replies are for room messages
+    setReplyTo(m)
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   const online = status === Status.CHATTING
@@ -305,7 +411,8 @@ function ChatScreen({ status, me, messages, users, typing, keyedPeers, error, re
         <div className={`chat-area${look.settings.wallpaper !== 'none' ? ' has-wallpaper' : ''}`}>
           <ChatBackground look={look} />
           <MessageList messages={messages} hasOlder={history.hasOlder}
-                       loadingOlder={history.loadingOlder} onLoadOlder={history.loadOlder} />
+                       loadingOlder={history.loadingOlder} onLoadOlder={history.loadOlder}
+                       me={me} reactions={reactions} onReply={startReply} onReact={onReact} />
           <div className="typing" aria-live="polite">{typingText(typing)}</div>
         </div>
 
@@ -319,6 +426,16 @@ function ChatScreen({ status, me, messages, users, typing, keyedPeers, error, re
           </div>
         )}
 
+        {replyTo && !target && (
+          <div className="reply-bar">
+            <div className="reply-bar-body">
+              <div className="reply-bar-title">Replying to {replyTo.name}</div>
+              <div className="reply-bar-text">{oneLine(replyTo.text)}</div>
+            </div>
+            <button type="button" className="icon" onClick={() => setReplyTo(null)} aria-label="Cancel reply">×</button>
+          </div>
+        )}
+
         <form onSubmit={submit} className="input-form">
           {emojiOpen && <EmojiPicker onPick={insertEmoji} onClose={() => setEmojiOpen(false)} />}
           <button type="button" className="icon emoji-button" aria-label="Emoji" title="Emoji"
@@ -329,6 +446,7 @@ function ChatScreen({ status, me, messages, users, typing, keyedPeers, error, re
             value={input}
             maxLength={TEXT_MAX_LEN}
             onChange={(e) => changeInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setReplyTo(null) }}
             placeholder={target ? `Private message to ${target}…` : 'Type a message…'}
             disabled={!online}
           />
@@ -371,7 +489,8 @@ export default function App() {
                     safetyWith={chat.safetyWith} onTyping={chat.notifyTyping}
                     onDismissError={chat.clearError} onOpenSettings={openSettings} look={look}
                     history={{ hasOlder: chat.hasOlder, loadingOlder: chat.loadingOlder,
-                               loadOlder: chat.loadOlder }} />
+                               loadOlder: chat.loadOlder }}
+                    reactions={chat.reactions} onReact={chat.react} />
       ) : (
         <LoginScreen status={chat.status} error={chat.error}
                      onLogin={chat.login} onOpenSettings={openSettings} />
