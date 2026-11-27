@@ -18,6 +18,10 @@ int utf8_valid(const char* s, size_t n);
  * except tab. */
 int text_valid(const char* s);
 
+/* Reactions: 1..EMOJI_MAX_LEN bytes of valid UTF-8 without spaces or
+ * control characters (an emoji, possibly with modifiers). */
+int emoji_valid(const char* s);
+
 #define NAME_MIN_LEN 2
 
 /* Names: NAME_MIN_LEN..NAME_MAX_LEN bytes, valid UTF-8, made of ASCII

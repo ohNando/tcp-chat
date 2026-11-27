@@ -65,11 +65,26 @@ TEST(name_equality_ignores_ascii_case) {
     CHECK(!name_equal("ali", "veli"));
 }
 
+TEST(emoji_rules) {
+    CHECK(emoji_valid("👍"));
+    CHECK(emoji_valid("👍🏽"));   /* with a skin tone */
+    CHECK(emoji_valid("❤️"));     /* with a variation selector */
+    CHECK(!emoji_valid(""));
+    CHECK(!emoji_valid("a b"));
+    CHECK(!emoji_valid("\x1b[31m"));
+    CHECK(!emoji_valid("\xff"));
+    char too_long[EMOJI_MAX_LEN + 2];
+    memset(too_long, 'x', sizeof(too_long) - 1);
+    too_long[sizeof(too_long) - 1] = '\0';
+    CHECK(!emoji_valid(too_long));
+}
+
 int main(void) {
     RUN(utf8_accepts_valid_sequences);
     RUN(utf8_rejects_invalid_sequences);
     RUN(text_rules);
     RUN(name_rules);
     RUN(name_equality_ignores_ascii_case);
+    RUN(emoji_rules);
     return TEST_REPORT();
 }

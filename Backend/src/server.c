@@ -79,14 +79,23 @@ typedef struct {
 
 static void send_stored(void* ctx, const stored_message_t* sm) {
     history_ctx_t* h = ctx;
-    message_t m;
+    static message_t m;
     message_init(&m, FT_CHAT);
     m.flags = h->flags;
     m.id = sm->id;
     m.timestamp = sm->timestamp;
     memcpy(m.name, sm->name, sizeof(m.name));
     memcpy(m.text, sm->text, sizeof(m.text));
+    m.reply_to = sm->reply_to;
+    memcpy(m.reply_name, sm->reply_name, sizeof(m.reply_name));
+    memcpy(m.reply_text, sm->reply_text, sizeof(m.reply_text));
     room_send_to(h->to, &m);
+
+    /* Its reactions right after it, flagged the same way. */
+    if (store_reactions(&store, sm->id, &m) > 0) {
+        m.flags = h->flags;
+        room_send_to(h->to, &m);
+    }
 }
 
 /* Sends up to `limit` messages older than `before_id` (0 = the newest),
@@ -168,11 +177,36 @@ static void handle_chat(conn_t* c, const message_t* in) {
     out.timestamp = now_ms();
     memcpy(out.name, c->name, sizeof(out.name));
     memcpy(out.text, in->text, sizeof(out.text));
+    /* A reply carries a preview of the quoted message; replying to one that
+     * does not exist (any more) makes it a normal message. */
+    if (in->reply_to && store_preview(&store, in->reply_to, out.reply_name, out.reply_text))
+        out.reply_to = in->reply_to;
     /* Saved first, so the broadcast carries the stored id. */
-    out.id = store_add(&store, out.timestamp, out.name, out.text, 0);
+    out.id = store_add(&store, out.timestamp, out.name, out.text, out.reply_to);
 
     /* Sender included: the server is the single source of truth, so
      * clients render their own messages only when they come back. */
+    room_broadcast(&room, &out, NULL);
+}
+
+/* Adds or removes a reaction and sends the message's reactions to all. */
+static void handle_react(conn_t* c, const message_t* in) {
+    if (!emoji_valid(in->emoji) || in->on > 1) {
+        send_error(c, ERR_REACTION_INVALID, "That is not a valid reaction.");
+        return;
+    }
+    int r = store_react(&store, in->id, c->name, in->emoji, in->on);
+    if (r == STORE_NO_MESSAGE) {
+        send_error(c, ERR_NO_SUCH_MESSAGE, "That message does not exist.");
+        return;
+    }
+    if (r == STORE_TOO_MANY_KINDS) {
+        send_error(c, ERR_REACTION_INVALID, "This message has too many different reactions.");
+        return;
+    }
+    if (r < 0) return; /* logged by the store */
+    static message_t out;
+    store_reactions(&store, in->id, &out);
     room_broadcast(&room, &out, NULL);
 }
 
@@ -278,6 +312,9 @@ static void handle_message(conn_t* c, const message_t* m) {
             memcpy(reply.name, c->name, sizeof(reply.name));
             reply.active = m->active ? 1 : 0;
             room_broadcast(&room, &reply, c); /* everyone but the typist */
+            break;
+        case FT_REACT:
+            handle_react(c, m);
             break;
         case FT_HISTORY_REQ:
             history_send(c, m->id, m->limit ? m->limit : SERVER_HISTORY_MAX, 1);

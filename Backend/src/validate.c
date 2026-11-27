@@ -55,6 +55,17 @@ int text_valid(const char* s) {
     return 1;
 }
 
+int emoji_valid(const char* s) {
+    size_t n = strlen(s);
+    if (n == 0 || n > EMOJI_MAX_LEN) return 0;
+    if (!utf8_valid(s, n)) return 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c <= ' ' || c == 0x7f) return 0; /* spaces and control characters */
+    }
+    return 1;
+}
+
 int name_valid(const char* s) {
     size_t n = strlen(s);
     if (n < NAME_MIN_LEN || n > NAME_MAX_LEN) return 0;
