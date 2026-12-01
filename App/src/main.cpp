@@ -35,11 +35,85 @@ static bool save_ppm(const char* path, int w, int h) {
     return true;
 }
 
+/* ---- scripted input, for testing clicks in screenshot mode ----------- */
+
+/* One line of a --script file:
+ *   <seconds> move X Y      pointer to X, Y (window pixels)
+ *   <seconds> click X Y     move there, press and release the left button
+ *   <seconds> type TEXT     type the rest of the line
+ *   <seconds> key NAME      enter or escape */
+enum { EV_MOVE, EV_DOWN, EV_UP, EV_TYPE, EV_KEY };
+struct ScriptEvent {
+    double at;
+    int kind;
+    float x, y;
+    char text[256];
+};
+static struct ScriptEvent script[256];
+static int script_len = 0, script_next = 0;
+
+static void script_add(double at, int kind, float x, float y, const char* text) {
+    if (script_len == (int)(sizeof(script) / sizeof(script[0]))) return;
+    struct ScriptEvent* e = &script[script_len++];
+    e->at = at;
+    e->kind = kind;
+    e->x = x;
+    e->y = y;
+    std::snprintf(e->text, sizeof(e->text), "%s", text ? text : "");
+}
+
+static int script_load(const char* path) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return -1;
+    char line[512], verb[16];
+    while (std::fgets(line, sizeof(line), f)) {
+        double at;
+        int n = 0;
+        if (std::sscanf(line, "%lf %15s %n", &at, verb, &n) < 2) continue;
+        char* rest = line + n;
+        rest[std::strcspn(rest, "\r\n")] = '\0';
+        float x = 0, y = 0;
+        if (!std::strcmp(verb, "move") && std::sscanf(rest, "%f %f", &x, &y) == 2) {
+            script_add(at, EV_MOVE, x, y, NULL);
+        } else if (!std::strcmp(verb, "click") && std::sscanf(rest, "%f %f", &x, &y) == 2) {
+            script_add(at, EV_MOVE, x, y, NULL);
+            script_add(at + 0.02, EV_DOWN, x, y, NULL); /* a frame later, like a real press */
+            script_add(at + 0.08, EV_UP, x, y, NULL);
+        } else if (!std::strcmp(verb, "type")) {
+            script_add(at, EV_TYPE, 0, 0, rest);
+        } else if (!std::strcmp(verb, "key")) {
+            script_add(at, EV_KEY, 0, 0, rest);
+        }
+    }
+    std::fclose(f);
+    return 0;
+}
+
+/* Feeds due events to ImGui (between the backend's NewFrame and ImGui's). */
+static void script_run(double elapsed) {
+    ImGuiIO& io = ImGui::GetIO();
+    while (script_next < script_len && script[script_next].at <= elapsed) {
+        const struct ScriptEvent* e = &script[script_next++];
+        switch (e->kind) {
+            case EV_MOVE: io.AddMousePosEvent(e->x, e->y); break;
+            case EV_DOWN: io.AddMouseButtonEvent(ImGuiMouseButton_Left, true); break;
+            case EV_UP: io.AddMouseButtonEvent(ImGuiMouseButton_Left, false); break;
+            case EV_TYPE: io.AddInputCharactersUTF8(e->text); break;
+            case EV_KEY: {
+                ImGuiKey k = !std::strcmp(e->text, "escape") ? ImGuiKey_Escape : ImGuiKey_Enter;
+                io.AddKeyEvent(k, true);
+                io.AddKeyEvent(k, false);
+                break;
+            }
+        }
+    }
+}
+
 static void usage(const char* prog) {
     std::fprintf(stderr,
                  "Usage: %s [--connect host port name] [--say text] [--settings] [--emoji] [--dm name]\n"
                  "          [--theme id] [--wallpaper id|image]\n"
-                 "          [--size WxH] [--screenshot out.ppm --wait seconds]\n"
+                 "          [--size WxH] [--screenshot out.ppm --wait seconds] [--script file]\n"
                  "  --connect     connect on start-up\n"
                  "  --say         send a message once joined\n"
                  "  --settings    open the settings window on start-up\n"
@@ -49,7 +123,8 @@ static void usage(const char* prog) {
                  "  --wallpaper   none, dots, grid, waves, bubbles, aurora, dusk or an image file\n"
                  "                (--theme and --wallpaper apply to this run only)\n"
                  "  --size        window size, e.g. 1000x680 (the default)\n"
-                 "  --screenshot  render in a hidden window for --wait seconds, save, exit\n",
+                 "  --screenshot  render in a hidden window for --wait seconds, save, exit\n"
+                 "  --script      timed mouse and keyboard input, for testing (see main.cpp)\n",
                  prog);
 }
 
@@ -67,6 +142,11 @@ int main(int argc, char** argv) {
             autorun.connect = true;
         } else if (!std::strcmp(argv[i], "--say") && i + 1 < argc) {
             autorun.say = argv[++i];
+        } else if (!std::strcmp(argv[i], "--script") && i + 1 < argc) {
+            if (script_load(argv[++i]) < 0) {
+                std::fprintf(stderr, "cannot read script %s\n", argv[i]);
+                return 2;
+            }
         } else if (!std::strcmp(argv[i], "--settings")) {
             autorun.open_settings = true;
         } else if (!std::strcmp(argv[i], "--theme") && i + 1 < argc) {
@@ -129,7 +209,8 @@ int main(int argc, char** argv) {
 
     App app(autorun);
     // Time based: a hidden window may not be throttled by vsync.
-    const double screenshot_at = glfwGetTime() + wait;
+    const double started = glfwGetTime();
+    const double screenshot_at = started + wait;
     std::string shown_title = "TCP Chat";
 
     while (!glfwWindowShouldClose(window)) {
@@ -150,6 +231,7 @@ int main(int argc, char** argv) {
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
+        script_run(glfwGetTime() - started);
         ImGui::NewFrame();
         app.draw();
         ImGui::Render();
