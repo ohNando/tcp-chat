@@ -115,6 +115,52 @@ int main(int argc, char** argv) {
     REQUIRE(chats(reader) == 61 && reader.lines().front().text == "merhaba from the desktop app",
             "it goes above the others, oldest first");
     REQUIRE(reader.hasOlder() == 0, "and that was the beginning of the chat");
+
+    // Replies and reactions.
+    uint64_t first_id = 0;
+    for (auto& l : c.lines())
+        if (l.kind == ChatLine::Chat && l.text == "merhaba from the desktop app") first_id = l.id;
+    REQUIRE(first_id > 0, "stored messages carry their id");
+    partner.sendText("cevap", first_id);
+    auto reply_seen = [&](ChatClient& who) {
+        for (auto& l : who.lines())
+            if (l.kind == ChatLine::Chat && l.text == "cevap")
+                return l.reply_to == first_id && l.reply_name == "desktop" &&
+                       l.reply_text == "merhaba from the desktop app";
+        return false;
+    };
+    REQUIRE(pump_until(c, [&] { partner.poll(); return reply_seen(c) && reply_seen(partner); }),
+            "a reply arrives with the quoted message on both sides");
+
+    // The same bytes as the web's quick reaction (with U+FE0F).
+    const std::string heart = "\xE2\x9D\xA4\xEF\xB8\x8F";
+    auto count = [&](ChatClient& who) {
+        auto it = who.reactions().find(first_id);
+        if (it == who.reactions().end()) return 0;
+        for (auto& r : it->second) if (r.emoji == heart) return r.count;
+        return 0;
+    };
+    REQUIRE(partner.react(first_id, heart, true), "a reaction is sent");
+    REQUIRE(pump_until(c, [&] { partner.poll(); return count(c) == 1 && count(partner) == 1; }),
+            "both see the reaction");
+    REQUIRE(c.react(first_id, heart, true), "a second person reacts the same way");
+    REQUIRE(pump_until(c, [&] { partner.poll(); return count(c) == 2 && count(partner) == 2; }),
+            "the count goes up on both sides");
+
+    ChatClient late(key_b);
+    late.connect(host, port, "late");
+    REQUIRE(pump_until(late, [&] { return late.state() == ConnState::Chatting && late.hasOlder() == 1; }),
+            "a newcomer joins");
+    REQUIRE(late.loadOlder() && pump_until(late, [&] { return !late.loadingOlder(); }), "and loads the older page");
+    REQUIRE(pump_until(late, [&] { return count(late) == 2 && reply_seen(late); }),
+            "history brings the reply and the reactions");
+    late.quit();
+
+    REQUIRE(partner.react(first_id, heart, false) && c.react(first_id, heart, false), "both take it back");
+    REQUIRE(pump_until(c, [&] {
+        partner.poll();
+        return !c.reactions().count(first_id) && !partner.reactions().count(first_id);
+    }), "an empty list removes the reactions everywhere");
     reader.quit();
     partner.quit();
 
