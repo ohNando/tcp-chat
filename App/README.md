@@ -57,6 +57,12 @@ server, the port (8080) and a name. The app remembers them for next time.
   - Notifications for private messages and mentions.
 
   They are saved to `~/.config/tcp-chat/desktop.ini`.
+- **Replies and reactions**, like the web client: move the pointer over a
+  message for ↩ (reply, with a quote) and 😊 (react). Reactions show as chips
+  under the message; click yours to take it back. Esc cancels a reply.
+- **Formatting:** `**bold**`, `*italic*`, `` `code` `` and links (they open
+  in the browser), checked against the same cases as the web client
+  (`format_test`).
 - **Color emoji** with a picker. Noto Color Emoji is drawn by a small font
   loader (`src/emoji_font.cpp`), so no FreeType is needed.
 - **End-to-end encrypted private messages:**
@@ -79,7 +85,7 @@ server, the port (8080) and a name. The app remembers them for next time.
 ```
 tcp-chat-desktop [--connect host port name] [--say text] [--settings] [--emoji] [--dm name]
                  [--theme id] [--wallpaper id|image] [--size WxH]
-                 [--screenshot out.ppm --wait seconds]
+                 [--screenshot out.ppm --wait seconds] [--script file]
 ```
 
 | Option | |
@@ -93,6 +99,7 @@ tcp-chat-desktop [--connect host port name] [--say text] [--settings] [--emoji] 
 | `--wallpaper` | `none`, `dots`, `grid`, `waves`, `bubbles`, `aurora`, `dusk` or an image file (this run only) |
 | `--size` | window size, default `1000x680` |
 | `--screenshot` | render in a hidden window, save a PPM after `--wait` seconds, exit |
+| `--script` | timed input for tests: lines like `3.2 click 404 327`, `3.5 type hello`, `3.7 key enter` (also `move X Y`, `key escape`) |
 
 Most of these exist for automated screenshots, for example:
 

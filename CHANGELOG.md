@@ -16,8 +16,8 @@ change between minor versions). Planned work is in
   `/history` in the terminal client.
 - Message formatting: `**bold**`, `*italic*` / `_italic_`, `` `code` `` and
   http(s) links, the same in the web and desktop clients (shared test cases).
-- Replies with a quote and emoji reactions in the web client. The desktop
-  app shows these messages but cannot reply or react yet.
+- Replies with a quote and emoji reactions, in the web client and the
+  desktop app.
 - Flood protection: a token bucket per connection (`-r`, 5 frames/s with
   bursts of 20 by default). Clients that keep flooding are disconnected
   (error code 10, `RATE_LIMITED`).
