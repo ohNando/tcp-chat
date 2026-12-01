@@ -125,9 +125,31 @@ struct RichLine {
     float width = 0;
 };
 
+// The parser's spans as strings, for the layout below.
+struct Span {
+    std::string text;
+    bool bold = false, italic = false, code = false;
+    std::string href; // set for links
+};
+
+std::vector<Span> parse_spans(const std::string& text) {
+    static Formatted f; // large; one message at a time
+    format_parse(text.data(), text.size(), &f);
+    std::vector<Span> out;
+    for (int i = 0; i < f.count; i++) {
+        const FormatSpan& fs = f.spans[i];
+        Span s;
+        s.text.assign(f.text + fs.start, fs.len);
+        s.bold = fs.bold, s.italic = fs.italic, s.code = fs.code;
+        if (fs.link) s.href = s.text;
+        out.push_back(s);
+    }
+    return out;
+}
+
 const float CODE_PAD = 5; // code { padding: 1px 5px }
 
-Font span_font(const FormatSpan& s) {
+Font span_font(const Span& s) {
     if (s.code) return Font{ fonts.mono, rem(1) * 0.88f };
     return Font{ s.bold ? fonts.bold : s.italic ? fonts.italic : fonts.regular, rem(1) };
 }
@@ -138,7 +160,7 @@ size_t utf8_len(unsigned char c) {
 
 // Lays the spans out in lines no wider than max_w (0 = only at "\n"), like
 // white-space: pre-wrap with overflow-wrap: anywhere.
-std::vector<RichLine> layout(const std::vector<FormatSpan>& spans, float max_w) {
+std::vector<RichLine> layout(const std::vector<Span>& spans, float max_w) {
     std::vector<RichLine> lines(1);
     float x = 0;
     auto place = [&](size_t k, std::string tok, float pad_l, float pad_r) {
@@ -208,12 +230,12 @@ std::vector<RichLine> layout(const std::vector<FormatSpan>& spans, float max_w) 
 }
 
 // Draws laid-out lines from `top_left`; remembers link areas for clicks.
-void draw_rich(Ctx& c, const std::vector<FormatSpan>& spans, const std::vector<RichLine>& lines, ImVec2 top_left,
+void draw_rich(Ctx& c, const std::vector<Span>& spans, const std::vector<RichLine>& lines, ImVec2 top_left,
                ImU32 color, float line_h) {
     float y = top_left.y;
     for (const RichLine& ln : lines) {
         for (const Piece& pc : ln.pieces) {
-            const FormatSpan& s = spans[pc.span];
+            const Span& s = spans[pc.span];
             Font f = span_font(s);
             f.lh = line_h / f.px; // one line box for all fonts
             float x = top_left.x + pc.x;
@@ -378,9 +400,9 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     float max_inner = max_outer - 2 * px;
 
     // Shrink-to-fit: as wide as the content on one line, at most max_inner.
-    std::vector<FormatSpan> spans = parse_formatting(l.text);
+    std::vector<Span> spans = parse_spans(l.text);
     if (spans.empty()) {
-        FormatSpan blank;
+        Span blank;
         blank.text = " ";
         spans.push_back(blank);
     }
@@ -656,7 +678,7 @@ ChatViewEvents draw_chat_view(const ChatViewInput& in, const Palette& p, bool co
             if (ImGui::IsMouseHoveringRect(lk.a, lk.b)) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 ImGui::SetTooltip("%s", lk.href.c_str());
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open_link(lk.href);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open_link(lk.href.c_str());
             }
     return c.ev;
 }

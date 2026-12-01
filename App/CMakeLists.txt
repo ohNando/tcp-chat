@@ -127,7 +127,7 @@ add_executable(tcp-chat-desktop
   src/stb_image_impl.cpp
   src/wallpaper.cpp
   src/ui.cpp
-  src/format.cpp
+  src/format.c
   src/emoji_font.cpp
 )
 target_include_directories(tcp-chat-desktop PRIVATE ${stb_SOURCE_DIR})
@@ -136,7 +136,7 @@ target_compile_definitions(tcp-chat-desktop PRIVATE FONT_DIR="${FONT_DIR}")
 target_link_libraries(tcp-chat-desktop PRIVATE imgui chat_client Threads::Threads)
 
 # Message formatting against the cases shared with the web client.
-add_executable(format_test tests/format_test.cpp src/format.cpp)
+add_executable(format_test tests/format_test.c src/format.c)
 target_include_directories(format_test PRIVATE src)
 target_compile_options(format_test PRIVATE -Wall -Wextra)
 target_compile_definitions(format_test PRIVATE
