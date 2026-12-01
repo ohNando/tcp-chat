@@ -345,9 +345,11 @@ void App::drawChat() {
     float header_h = drawHeader(ImVec2(left, y0), cw);
     float form_h = inputFormHeight();
     float banner_h = dmBannerHeight(cw);
-    float form_y = y1 - form_h, banner_y = form_y - banner_h;
+    float reply_h = replyBarHeight();
+    float form_y = y1 - form_h, reply_y = form_y - reply_h, banner_y = reply_y - banner_h;
     drawChatArea(ImVec2(left, y0 + header_h), ImVec2(right, banner_y));
     if (banner_h > 0) drawDmBanner(ImVec2(left, banner_y), cw);
+    if (reply_h > 0) drawReplyBar(ImVec2(left, reply_y), cw);
     drawInputForm(ImVec2(left, form_y), cw);
     if (!narrow) drawUsers(ImVec2(right, y0), ImVec2(x1 - 1, y1));
 }
@@ -411,7 +413,8 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     // .messages-box: scrolls, padding 12px 16px 8px.
     ImGui::SetCursorScreenPos(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 0));
-    ImGui::BeginChild("messages", ImVec2(b.x - a.x, b.y - a.y - typing_h), ImGuiChildFlags_AlwaysUseWindowPadding);
+    const float msgs_h = b.y - a.y - typing_h;
+    ImGui::BeginChild("messages", ImVec2(b.x - a.x, msgs_h), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
     // Follow new messages only if the user is already at the bottom, so
     // scrolling up to read history is not interrupted.
@@ -431,17 +434,51 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     HistoryTop top = HistoryTop::None;
     if (client_.hasOlder() == 1) top = client_.loadingOlder() ? HistoryTop::Loading : HistoryTop::Load;
     else if (client_.hasOlder() == 0) top = HistoryTop::Beginning;
-    bool clicked = draw_chat_view(client_.lines(), p, settings_.compact, ImGui::GetMainViewport()->WorkSize.x <= 720,
-                                  top);
+    ChatViewInput in{ client_.lines(), client_.reactions(), client_.name() };
+    in.top = top;
+    in.menu_open = menu_id_;
+    in.scroll_to = scroll_to_;
+    in.flash = flash_id_;
+    in.flash_since = flash_since_;
+    in.interactive = !settings_ui_.open;
+    ChatViewEvents ev = draw_chat_view(in, p, settings_.compact, ImGui::GetMainViewport()->WorkSize.x <= 720);
+    scroll_to_ = 0; // applied, or the message is not loaded: nothing to do
+
     // Near the top (or the link clicked): ask for the page before it.
-    if ((clicked || (ImGui::GetScrollY() < 80 && ImGui::GetScrollMaxY() > 0)) && client_.loadOlder())
+    if ((ev.load_older || (ImGui::GetScrollY() < 80 && ImGui::GetScrollMaxY() > 0)) && client_.loadOlder())
         restore_from_bottom_ = ImGui::GetScrollMaxY() - ImGui::GetScrollY();
+    if (ev.reply) startReply(*ev.reply);
+    if (ev.react_menu) { // the 😊 button toggles the menu
+        bool same = menu_id_ == ev.react_menu;
+        menu_id_ = same ? 0 : ev.react_menu;
+        menu_mode_ = same ? 0 : 1;
+    }
+    if (ev.toggle_id) client_.react(ev.toggle_id, ev.toggle_emoji, ev.toggle_on);
+    if (ev.show_id) {
+        scroll_to_ = flash_id_ = ev.show_id;
+        flash_since_ = ImGui::GetTime();
+    }
+    if (menu_id_) {
+        if (ev.menu_visible) {
+            menu_min_ = ev.menu_min;
+            menu_max_ = ev.menu_max;
+            menu_left_ = ev.menu_left;
+        } else if (!ev.react_menu) {
+            menu_id_ = 0; // its message scrolled away
+        }
+    }
+
     uint64_t v = client_.linesVersion();
     if (v != seen_version_) {
         const ChatLine* last = client_.lines().empty() ? nullptr : &client_.lines().back();
         if (at_bottom || (last && last->own)) ImGui::SetScrollHereY(1.0f);
         seen_version_ = v;
     }
+    // A bar opened or closed below (reply, private message): stay at the
+    // bottom if that is where the user was.
+    if (last_msgs_h_ >= 0 && msgs_h != last_msgs_h_ && was_at_bottom_) ImGui::SetScrollHereY(1.0f);
+    last_msgs_h_ = msgs_h;
+    was_at_bottom_ = at_bottom;
     ImGui::EndChild();
 }
 
@@ -525,6 +562,9 @@ void App::drawInputForm(ImVec2 at, float width) {
         *static_cast<int*>(d->UserData) = d->CursorPos;
         return 0;
     };
+    // Escape cancels a reply (when no popup is there to close first).
+    if (reply_.id && !emoji_open_ && !menu_id_ && !settings_ui_.open && ImGui::IsKeyPressed(ImGuiKey_Escape))
+        reply_ = ReplyTarget();
     std::string hint = dmTarget() ? std::string("Private message to ") + dmTarget() + "…" : "Type a message…";
     ImGui::BeginDisabled(!online);
     bool enter = ui::input("##message", hint.c_str(), input_, sizeof(input_), input_w, p, true,
@@ -543,7 +583,14 @@ void App::drawInputForm(ImVec2 at, float width) {
     o.disabled = !online || !has_text;
     if (ui::button("Send", p, ui::Button::Primary, o) || (enter && online)) submitInput();
 
-    if (emoji_open_) drawEmojiPicker(at);
+    // The message box's picker: left 10px, 6px above the form; stays open
+    // so several emoji can be added in a row.
+    if (emoji_open_)
+        emoji_open_ = drawEmojiPicker("input", at.x + 10, at.y - 6, false, [this](const std::string& e) {
+            insertIntoInput(e.c_str());
+            focus_input_ = true;
+        }, true);
+    if (menu_id_) drawReactionMenu();
 }
 
 // Common emoji: the same list as the web client's EmojiPicker.jsx.
@@ -566,7 +613,8 @@ void App::insertIntoInput(const char* text) {
 }
 
 // .emoji-picker: 340px wide, at most 300px tall, 6px above the input form.
-void App::drawEmojiPicker(ImVec2 form) {
+bool App::drawEmojiPicker(const char* id, float x, float bottom, bool align_right,
+                          const std::function<void(const std::string&)>& pick, bool keep_open) {
     const Palette& p = palette_;
     Font h4{ fonts.bold, rem(0.72f) };
     Font emoji{ fonts.regular, rem(1.35f), 1.3f };
@@ -589,11 +637,12 @@ void App::drawEmojiPicker(ImVec2 form) {
     }
     content_h += 10;
     const float height = std::min(300.0f, content_h + 2);
-    ImVec2 pos(form.x + 10, form.y - 6 - height);
+    ImVec2 pos(align_right ? x - width : x, bottom - height);
 
     // Shadow (0 10px 28px rgba(0, 0, 0, 0.3)) in its own window under the picker.
     ImGui::SetNextWindowPos(ImVec2(pos.x - 30, pos.y - 20));
     ImGui::SetNextWindowSize(ImVec2(width + 60, height + 60));
+    ImGui::PushID(id);
     ImGui::Begin("##emoji-shadow", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
@@ -607,7 +656,7 @@ void App::drawEmojiPicker(ImVec2 form) {
     ImGui::PushStyleColor(ImGuiCol_Border, p.border);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1);
-    ImGui::Begin("##emoji", nullptr,
+    ImGui::Begin("##emoji-grid", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse |
                      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PopStyleVar(2);
@@ -633,10 +682,13 @@ void App::drawEmojiPicker(ImVec2 form) {
             if (hovered) dl->AddRectFilled(a, ImVec2(a.x + cell_w, a.y + cell_h), col(p.accent_soft), 8);
             float ew = ui::text_width(emoji, list[i]);
             ui::text(dl, ImVec2(a.x + (cell_w - ew) / 2, a.y + 4), emoji, col(p.text), list[i]);
-            // Stays open so several emoji can be added in a row.
             if (picked) {
-                insertIntoInput(list[i].c_str());
-                focus_input_ = true;
+                pick(list[i]);
+                if (!keep_open) { // a reaction: one pick closes it
+                    ImGui::End();
+                    ImGui::PopID();
+                    return false;
+                }
             }
         }
         y += ((list.size() + 7) / 8) * cell_h;
@@ -644,10 +696,11 @@ void App::drawEmojiPicker(ImVec2 form) {
     ImGui::SetCursorPos(ImVec2(0, content_h));
     ImGui::Dummy(ImVec2(1, 0));
     ImGui::End();
+    ImGui::PopID();
 
     // Closes on Escape or a click outside (like the web picker).
     bool clicked_outside = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !hovered_picker;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape) || clicked_outside) emoji_open_ = false;
+    return !(ImGui::IsKeyPressed(ImGuiKey_Escape) || clicked_outside);
 }
 
 /* ------------------------------------------------------------------ */
@@ -764,6 +817,129 @@ void App::drawUsers(ImVec2 a, ImVec2 b) {
     ImGui::EndChild();
 }
 
+// Replies are for room messages: starting one leaves a private chat.
+void App::startReply(const ChatLine& l) {
+    dm_target_.clear();
+    reply_.id = l.id;
+    reply_.name = l.name;
+    reply_.text = l.text;
+    focus_input_ = true;
+}
+
+// .reply-bar: padding 6px 14px 6px 16px, gap 10px, a "×" icon button.
+float App::replyBarHeight() const {
+    if (!reply_.id || dmTarget()) return 0;
+    Font title{ fonts.bold, rem(0.8f) }, text{ fonts.regular, rem(0.82f) };
+    return 1 + 6 + std::max(title.line() + text.line(), 38.0f) + 6;
+}
+
+void App::drawReplyBar(ImVec2 at, float width) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const Palette& p = palette_;
+    const float h = replyBarHeight();
+    dl->AddRectFilled(at, ImVec2(at.x + width, at.y + h), col(p.panel));
+    dl->AddLine(ImVec2(at.x, at.y + 0.5f), ImVec2(at.x + width, at.y + 0.5f), col(p.border));
+    Font title{ fonts.bold, rem(0.8f) }, text{ fonts.regular, rem(0.82f) };
+    const float body_h = title.line() + text.line();
+    const float mid = at.y + 1 + (h - 1) / 2;
+    const float bx = at.x + 16, body_w = width - 16 - 14 - 38 - 10;
+    // .reply-bar-body: border-left 3px accent, padding-left 8px
+    dl->AddRectFilled(ImVec2(bx, mid - body_h / 2), ImVec2(bx + 3, mid + body_h / 2), col(p.accent));
+    float tx = bx + 3 + 8, tw = body_w - 11;
+    ui::text(dl, ImVec2(tx, mid - body_h / 2), title, col(p.accent), "Replying to " + reply_.name);
+    // white-space: nowrap; text-overflow: ellipsis (after collapsing lines)
+    std::string line;
+    for (char ch : reply_.text) line += (ch == '\n' || ch == '\t' || ch == '\r') ? ' ' : ch;
+    if (ui::text_width(text, line) > tw) {
+        while (!line.empty() && ui::text_width(text, line + "…") > tw) {
+            size_t n = line.size() - 1;
+            while (n > 0 && (static_cast<unsigned char>(line[n]) & 0xC0) == 0x80) n--;
+            line.resize(n);
+        }
+        line += "…";
+    }
+    ui::text(dl, ImVec2(tx, mid - body_h / 2 + title.line()), text, col(p.muted), line);
+    ImGui::SetCursorScreenPos(ImVec2(at.x + width - 14 - 38, mid - 19));
+    if (ui::icon_button("cancel-reply", "×", p)) reply_ = ReplyTarget();
+}
+
+// .quick-reactions: six emoji and "+", 4px above the ↩ 😊 buttons.
+static const char* const QUICK_REACTIONS[] = { "👍", "❤️", "😂", "😮", "😢", "🙏" };
+
+void App::drawReactionMenu() {
+    const Palette& p = palette_;
+    const uint64_t id = menu_id_;
+    auto react = [this, id](const std::string& e) { client_.react(id, e, true); };
+
+    if (menu_mode_ == 2) { // .emoji-picker.reaction-picker
+        float x = menu_left_ ? menu_max_.x : menu_min_.x;
+        bool keep = drawEmojiPicker("reaction", x, menu_min_.y - 4, menu_left_, react, false);
+        // A press on the ↩ 😊 buttons is left to them (😊 toggles the menu).
+        bool on_buttons = ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+                          ImGui::IsMouseHoveringRect(menu_min_, menu_max_, false);
+        if (!keep && !on_buttons) menu_id_ = 0;
+        return;
+    }
+    const float cell = 32, gap = 2, pad = 4;
+    const int n = 7;
+    const float w = pad * 2 + n * cell + (n - 1) * gap + 2, h = pad * 2 + cell + 2;
+    ImVec2 pos(menu_left_ ? menu_max_.x - w : menu_min_.x, menu_min_.y - 4 - h);
+
+    // box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25), in a window under the menu
+    ImGui::SetNextWindowPos(ImVec2(pos.x - 24, pos.y - 16));
+    ImGui::SetNextWindowSize(ImVec2(w + 48, h + 48));
+    ImGui::Begin("##quick-shadow", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    ui::shadow(ImGui::GetWindowDrawList(), ImVec2(pos.x + 4, pos.y + 2), ImVec2(pos.x + w - 4, pos.y + h), h / 2, 6,
+               18, 0.25f);
+    ImGui::End();
+
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, p.panel);
+    ImGui::PushStyleColor(ImGuiCol_Border, p.border);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, h / 2);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1);
+    ImGui::Begin("##quick-reactions", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    bool hovered_menu = ImGui::IsWindowHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    Font emoji{ fonts.regular, rem(1.2f), 1.0f }, plus{ fonts.bold, rem(1), 1.0f };
+    for (int i = 0; i < n; i++) {
+        ImVec2 a(pos.x + 1 + pad + i * (cell + gap), pos.y + 1 + pad);
+        ImGui::SetCursorScreenPos(a);
+        ImGui::PushID(i);
+        bool clicked = ImGui::InvisibleButton("##q", ImVec2(cell, cell));
+        bool hovered = ImGui::IsItemHovered();
+        ImGui::PopID();
+        ImVec2 c(a.x + cell / 2, a.y + cell / 2);
+        if (hovered) dl->AddCircleFilled(c, cell / 2, col(p.accent_soft), 32);
+        const bool more = i == n - 1;
+        const Font& f = more ? plus : emoji;
+        const char* glyph = more ? "+" : QUICK_REACTIONS[i];
+        float gw = ui::text_width(f, glyph);
+        ui::text(dl, ImVec2(c.x - gw / 2, c.y - f.line() / 2), f, col(more ? p.muted : p.text), glyph);
+        if (clicked) {
+            if (more) {
+                menu_mode_ = 2;
+            } else {
+                react(glyph);
+                menu_id_ = 0;
+            }
+        }
+    }
+    ImGui::End();
+
+    // A press outside closes it; the ↩ 😊 buttons themselves toggle it.
+    bool on_buttons = ImGui::IsMouseHoveringRect(menu_min_, menu_max_, false);
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !hovered_menu && !on_buttons))
+        menu_id_ = 0;
+}
+
 void App::submitInput() {
     std::string text = input_;
     // Trim surrounding whitespace.
@@ -779,8 +955,10 @@ void App::submitInput() {
         client_.requestUsers();
     else if (const char* to = dmTarget()) {
         if (!client_.sendDm(to, text)) return;
-    } else if (!client_.sendText(text))
+    } else if (!client_.sendText(text, reply_.id))
         return; // keep the text so the user can fix it
+    else
+        reply_ = ReplyTarget(); // sent: the reply is done
     input_[0] = '\0';
     input_cursor_ = 0;
 }

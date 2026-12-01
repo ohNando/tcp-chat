@@ -2,6 +2,7 @@
 // the web client's screens (Web/src/App.jsx).
 #pragma once
 
+#include <functional>
 #include <future>
 #include <string>
 
@@ -50,7 +51,14 @@ private:
     void drawDmBanner(ImVec2 at, float width);
     float inputFormHeight() const;
     void drawInputForm(ImVec2 at, float width);
-    void drawEmojiPicker(ImVec2 form_top_left);
+    // The emoji grid, above `bottom`, from `x` (or ending at `x` when
+    // align_right). Returns false when it should close.
+    bool drawEmojiPicker(const char* id, float x, float bottom, bool align_right,
+                         const std::function<void(const std::string&)>& pick, bool keep_open);
+    void drawReactionMenu();
+    float replyBarHeight() const;
+    void drawReplyBar(ImVec2 at, float width);
+    void startReply(const ChatLine& l);
     void drawUsers(ImVec2 a, ImVec2 b);
     void drawIdentityWarning();
 
@@ -96,6 +104,20 @@ private:
     int input_cursor_ = 0;        // byte offset of the text cursor
     bool focus_input_ = true;
     bool emoji_open_ = false;
+
+    // Replies and reactions.
+    struct ReplyTarget {
+        uint64_t id = 0;   // 0 = not replying
+        std::string name, text;
+    } reply_;
+    uint64_t menu_id_ = 0;        // message whose reaction menu is open
+    int menu_mode_ = 0;           // 1 quick reactions, 2 all emoji
+    bool menu_left_ = false;      // buttons left of the bubble (own message)
+    ImVec2 menu_min_, menu_max_;  // where its buttons are this frame
+    uint64_t scroll_to_ = 0, flash_id_ = 0;
+    double flash_since_ = 0;
+    float last_msgs_h_ = -1;      // to stay at the bottom when bars open
+    bool was_at_bottom_ = true;
     uint64_t seen_version_ = 0;   // lines version drawn last frame
     uint64_t seen_prepend_ = 0;   // prepend version handled
     bool prepend_settled_ = false;

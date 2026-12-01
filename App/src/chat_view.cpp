@@ -8,6 +8,7 @@
 #include <langinfo.h>
 
 #include "format.h"
+#include "imgui_internal.h" // IM_PI
 #include "ui.h"
 
 using ui::Font;
@@ -71,6 +72,8 @@ struct Ctx {
     const Palette& p;
     float x, width;    // content box of .messages-box
     bool compact, narrow;
+    const ChatViewInput& in;
+    ChatViewEvents ev;
     struct Link {
         ImVec2 a, b;
         std::string href;
@@ -235,11 +238,125 @@ void draw_rich(Ctx& c, const std::vector<FormatSpan>& spans, const std::vector<R
     }
 }
 
+// Text shortened with "…" to fit `width`.
+std::string ellipsize(const Font& f, const std::string& text, float width) {
+    if (ui::text_width(f, text) <= width) return text;
+    std::string out = text;
+    while (!out.empty()) {
+        size_t n = out.size() - 1;
+        while (n > 0 && (static_cast<unsigned char>(out[n]) & 0xC0) == 0x80) n--; // whole characters
+        out.resize(n);
+        while (!out.empty() && out.back() == ' ') out.pop_back();
+        if (ui::text_width(f, out + "…") <= width) break;
+    }
+    return out + "…";
+}
+
+// Whitespace collapsed to single spaces (the web's oneLine()).
+std::string one_line(const std::string& s) {
+    std::string out;
+    for (char ch : s) {
+        bool space = ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r';
+        if (space) {
+            if (!out.empty() && out.back() != ' ') out += ' ';
+        } else {
+            out += ch;
+        }
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+// .bubble-quote: margin 2px 0 4px, padding 3px 8px, a 3px left border.
+const float QUOTE_EXTRA = 3 + 8 + 8;
+Font quote_name_font() { return Font{ fonts.bold, rem(0.82f), 1.35f }; }
+Font quote_text_font() { return Font{ fonts.regular, rem(0.82f), 1.35f }; }
+
+// The quote's text lines at a content width: at most two, the second one
+// ending in "…" when cut (-webkit-line-clamp: 2).
+std::vector<std::string> quote_lines(const std::string& text, float width) {
+    Font f = quote_text_font();
+    const std::string flat = one_line(text); // the lines below point into it
+    std::vector<ui::Line> wrapped = ui::wrap(f, flat, width);
+    std::vector<std::string> out;
+    for (size_t i = 0; i < wrapped.size() && i < 2; i++) out.emplace_back(wrapped[i].text);
+    if (wrapped.size() > 2) {
+        // Everything after the first line, cut to one line.
+        std::string second(wrapped[1].text);
+        for (size_t i = 2; i < wrapped.size(); i++) second += " " + std::string(wrapped[i].text);
+        out[1] = ellipsize(f, second, width);
+    }
+    if (out.empty()) out.emplace_back("");
+    return out;
+}
+
+// .reaction chips: 0.8rem, weight 500, padding 1px 8px, 1px border.
+Font chip_font() { return Font{ fonts.medium, rem(0.8f), 1.6f }; }
+float chip_height() { return chip_font().line() + 2 + 2; }
+std::string chip_label(const Reaction& r) { return r.emoji + " " + std::to_string(r.count); }
+float chip_width(const Reaction& r) { return ui::text_width(chip_font(), chip_label(r)) + 16 + 2; }
+
+struct ChipRow {
+    std::vector<size_t> chips;
+    float width = 0;
+};
+// Chips flow in rows no wider than max_w (flex-wrap, gap 4px).
+std::vector<ChipRow> chip_rows(const std::vector<Reaction>& list, float max_w) {
+    std::vector<ChipRow> rows(1);
+    for (size_t i = 0; i < list.size(); i++) {
+        float w = chip_width(list[i]);
+        ChipRow& r = rows.back();
+        if (!r.chips.empty() && r.width + 4 + w > max_w) rows.emplace_back();
+        ChipRow& cur = rows.back();
+        cur.width += (cur.chips.empty() ? 0 : 4) + w;
+        cur.chips.push_back(i);
+    }
+    return rows;
+}
+
+// "↩" drawn as lines: the browser takes it from a symbol font, where it is a
+// thin arrow; Noto Sans has no such glyph and the emoji font's one is a blue
+// box. Measured from the web client's rendering.
+void reply_arrow(ImDrawList* dl, ImVec2 c, ImU32 color) {
+    const float t = 1.5f;
+    dl->PathArcTo(ImVec2(c.x + 4, c.y - 2), 3, -IM_PI / 2, IM_PI / 2, 12); // the hook on the right
+    dl->PathLineTo(ImVec2(c.x - 6.5f, c.y + 1));                           // the shaft
+    dl->PathStroke(color, 0, t);
+    dl->AddLine(ImVec2(c.x - 6.5f, c.y + 1), ImVec2(c.x - 3, c.y - 2.5f), color, t); // the head
+    dl->AddLine(ImVec2(c.x - 6.5f, c.y + 1), ImVec2(c.x - 3, c.y + 4.5f), color, t);
+}
+
+// A 28px round button with a glyph (.msg-actions button.icon).
+bool action_button(Ctx& c, const char* id, ImVec2 at, const char* glyph, float alpha) {
+    const float d = 28;
+    ImGui::SetCursorScreenPos(at);
+    bool clicked = ImGui::InvisibleButton(id, ImVec2(d, d));
+    bool hovered = ImGui::IsItemHovered();
+    ImVec2 center(at.x + d / 2, at.y + d / 2);
+    if (!hovered) {
+        c.dl->AddCircleFilled(ImVec2(center.x, center.y + 1), d / 2 + 0.5f, IM_COL32(0, 0, 0, (int)(38 * alpha)), 32);
+        c.dl->AddCircleFilled(center, d / 2, col(c.p.panel, alpha), 32);
+    } else {
+        c.dl->AddCircleFilled(center, d / 2, col(c.p.accent_soft, alpha), 32);
+    }
+    ImU32 fg = col(hovered ? c.p.text : c.p.muted, alpha);
+    if (std::strcmp(glyph, "↩") == 0) {
+        reply_arrow(c.dl, center, fg);
+    } else {
+        Font f{ fonts.regular, rem(0.95f), 1.0f };
+        float w = ui::text_width(f, glyph);
+        ui::text(c.dl, ImVec2(center.x - w / 2, center.y - f.line() / 2), f, fg, glyph);
+    }
+    return clicked;
+}
+
 void bubble(Ctx& c, const ChatLine& l, bool first) {
     const float alpha = l.history ? 0.6f : 1.0f; // .msg-row.history
     const bool dm = l.kind == ChatLine::Dm;
     const bool own = l.own;
-    const float avatar = 34, gap = 8;
+    // Replies and reactions need a stored room message.
+    const bool actionable = !dm && l.id > 0;
+    const float avatar = 34, gap = 8, actions_w = 28 + 2 + 28;
     const float px = c.pad_x(), py = c.pad_y();
 
     Font body{ fonts.regular, rem(1) };
@@ -254,8 +371,9 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     float time_w = ui::text_width(time_f, time);
     const float time_gap = 10; // margin-left of the floated time
 
-    // max-width: min(70%, 560px) of the row; the avatar column takes room too.
-    float row_avail = c.width - (own ? 0 : avatar + gap);
+    // .msg-col: max-width min(70%, 560px) of the row; the avatar column and
+    // the (invisible until hovered) action buttons take room too.
+    float row_avail = c.width - (own ? 0 : avatar + gap) - (actionable ? gap + actions_w : 0);
     float max_outer = std::min({ c.width * (c.narrow ? 0.85f : 0.70f), 560.0f, row_avail });
     float max_inner = max_outer - 2 * px;
 
@@ -266,27 +384,55 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
         blank.text = " ";
         spans.push_back(blank);
     }
+    const bool quoted = l.reply_to != 0;
+    const std::string quote_name = l.reply_name.empty() ? "Deleted message" : l.reply_name;
     std::vector<RichLine> one = layout(spans, 0);
     float content = 0;
     for (auto& ln : one) content = std::max(content, ln.width);
     content = std::max(content, one.back().width + time_gap + time_w);
     if (show_name) content = std::max(content, ui::text_width(name_f, l.name));
     if (dm) content = std::max(content, ui::text_width(dm_f, label));
+    if (quoted) // the quote is width: 100%, so its one-line width counts
+        content = std::max(content, QUOTE_EXTRA + std::max(ui::text_width(quote_name_font(), quote_name),
+                                                            ui::text_width(quote_text_font(), one_line(l.reply_text))));
     float inner_w = std::min(content, max_inner);
     std::vector<RichLine> lines = content <= max_inner ? one : layout(spans, inner_w);
+
+    std::vector<std::string> qlines;
+    float quote_h = 0;
+    if (quoted) {
+        // +0.5: the box is exactly as wide as the text; rounding must not wrap it.
+        qlines = quote_lines(l.reply_text, inner_w - QUOTE_EXTRA + 0.5f);
+        quote_h = 2 + 3 + quote_name_font().line() + qlines.size() * quote_text_font().line() + 3 + 4;
+    }
 
     // The time floats right on the last line when it fits, else below it.
     bool time_inline = lines.back().width + time_gap + time_w <= inner_w + 0.5f;
     float label_h = show_name ? name_f.line() + 1 : dm ? dm_f.line() + 2 : 0;
     float text_h = lines.size() * body.line();
     float float_bottom = (time_inline ? text_h - body.line() : text_h) + 6 + time_f.px - 4;
-    float inner_h = label_h + std::max(text_h, float_bottom);
+    float inner_h = label_h + quote_h + std::max(text_h, float_bottom);
     float bw = inner_w + 2 * px, bh = inner_h + 2 * py;
 
+    // Reactions under the bubble, in the same column.
+    static const std::vector<Reaction> none;
+    auto rit = actionable ? c.in.reactions.find(l.id) : c.in.reactions.end();
+    const std::vector<Reaction>& reacts = rit == c.in.reactions.end() ? none : rit->second;
+    std::vector<ChipRow> rows;
+    float chips_w = 0, chips_h = 0;
+    if (!reacts.empty()) {
+        rows = chip_rows(reacts, max_outer);
+        for (auto& r : rows) chips_w = std::max(chips_w, r.width);
+        chips_h = 3 + rows.size() * chip_height() + (rows.size() - 1) * 4;
+    }
+    float col_w = std::max(bw, chips_w), col_h = bh + chips_h;
+
     ImVec2 cur = ImGui::GetCursorScreenPos();
-    float top = cur.y + (first ? c.group_gap() : 2);
-    float bx = own ? c.x + c.width - bw : c.x + avatar + gap;
-    ImVec2 a(std::round(bx), std::round(top)), b(a.x + bw, a.y + bh);
+    float top = std::round(cur.y + (first ? c.group_gap() : 2));
+    float col_x = own ? c.x + c.width - col_w : c.x + avatar + gap;
+    float bx = own ? c.x + c.width - bw : col_x;
+    ImVec2 a(std::round(bx), top), b(a.x + bw, a.y + bh);
+    float row_h = std::max(first && !own ? avatar : 0.0f, col_h);
 
     ImVec4 fill = own ? c.p.own_bubble : c.p.other_bubble;
     ImVec4 fg = own ? c.p.own_text : c.p.other_text;
@@ -316,6 +462,20 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     if (dm && !own) // outline: 2px solid var(--dm); outline-offset: -2px
         c.dl->AddRect(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, b.y - 1), col(c.p.dm, alpha), r - 1, 0, 2.0f);
 
+    // A quote that was clicked brings its message here, then flashes it.
+    if (c.in.scroll_to && l.id == c.in.scroll_to) {
+        float local = a.y - ImGui::GetWindowPos().y + ImGui::GetScrollY();
+        ImGui::SetScrollY(std::max(0.0f, local - (ImGui::GetWindowHeight() - bh) / 2));
+        c.ev.scrolled = true;
+    }
+    if (c.in.flash && l.id == c.in.flash) {
+        float t = static_cast<float>(ImGui::GetTime() - c.in.flash_since) / 1.2f;
+        if (t >= 0 && t < 1)
+            c.dl->AddRect(ImVec2(a.x - 1.5f, a.y - 1.5f), ImVec2(b.x + 1.5f, b.y + 1.5f), col(c.p.accent, 1 - t),
+                          r + 1.5f, 0, 3.0f);
+    }
+
+    ImGui::PushID(static_cast<int>(l.id ^ (l.id >> 32)));
     float tx = a.x + px, ty = a.y + py;
     if (show_name) {
         ui::text(c.dl, ImVec2(tx, ty), name_f, ui::name_color(l.name, alpha), l.name);
@@ -324,15 +484,95 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
         ui::text(c.dl, ImVec2(tx, ty), dm_f, col(fg, 0.9f * alpha), label);
         ty += label_h;
     }
+    if (quoted) {
+        ImVec2 qa(tx, ty + 2), qb(tx + inner_w, ty + quote_h - 4);
+        ImGui::SetCursorScreenPos(qa);
+        bool clicked = ImGui::InvisibleButton("##quote", ImVec2(qb.x - qa.x, qb.y - qa.y)) && c.in.interactive;
+        bool hovered = ImGui::IsItemHovered() && c.in.interactive;
+        if (clicked) c.ev.show_id = l.reply_to;
+        ImU32 accent = own ? col(fg, alpha) : ui::name_color(quote_name, alpha);
+        c.dl->AddRectFilled(qa, qb, IM_COL32(0, 0, 0, static_cast<int>(255 * (hovered ? 0.18f : 0.12f) * alpha)), 4);
+        c.dl->AddRectFilled(qa, ImVec2(qa.x + 3, qb.y), accent, 4, ImDrawFlags_RoundCornersLeft);
+        float qx = qa.x + 3 + 8, qy = qa.y + 3;
+        ui::text(c.dl, ImVec2(qx, qy), quote_name_font(), accent, quote_name);
+        qy += quote_name_font().line();
+        for (const std::string& ql : qlines) {
+            ui::text(c.dl, ImVec2(qx, qy), quote_text_font(), col(fg, 0.85f * alpha), ql);
+            qy += quote_text_font().line();
+        }
+        ty += quote_h;
+    }
     draw_rich(c, spans, lines, ImVec2(tx, ty), col(fg, alpha), body.line());
     ty += lines.size() * body.line();
     // .bubble-time: float right, margin-top 6px, line-height 1, opacity .7
     float time_top = (time_inline ? ty - body.line() : ty) + 6;
     ui::text(c.dl, ImVec2(a.x + px + inner_w - time_w, time_top), time_f, col(fg, 0.7f * alpha), time);
 
+    // Reaction chips: ours are outlined in the accent color; a click toggles.
+    if (!rows.empty()) {
+        Font cf = chip_font();
+        float y = b.y + 3;
+        for (const ChipRow& row : rows) {
+            // The block is right-aligned for own messages; chips flow from its left.
+            float x = own ? c.x + c.width - chips_w : col_x;
+            for (size_t i : row.chips) {
+                const Reaction& rc = reacts[i];
+                bool mine = std::find(rc.names.begin(), rc.names.end(), c.in.me) != rc.names.end();
+                float w = chip_width(rc), h = chip_height();
+                ImVec2 ca(x, y), cb(x + w, y + h);
+                ImGui::SetCursorScreenPos(ca);
+                ImGui::PushID(rc.emoji.c_str());
+                bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h)) && c.in.interactive;
+                bool hovered = ImGui::IsItemHovered() && c.in.interactive;
+                ImGui::PopID();
+                if (hovered) {
+                    std::string who;
+                    for (auto& n : rc.names) who += (who.empty() ? "" : ", ") + n;
+                    int more = rc.count - static_cast<int>(rc.names.size());
+                    if (more > 0) who += " and " + std::to_string(more) + " more";
+                    ImGui::SetTooltip("%s", who.c_str());
+                }
+                if (clicked) {
+                    c.ev.toggle_id = l.id;
+                    c.ev.toggle_emoji = rc.emoji;
+                    c.ev.toggle_on = !mine;
+                }
+                ImVec4 bg = (mine || hovered) ? c.p.accent_soft : c.p.panel;
+                c.dl->AddRectFilled(ca, cb, col(bg, alpha), h / 2);
+                c.dl->AddRect(ca, cb, col(mine ? c.p.accent : c.p.border, alpha), h / 2);
+                ui::text(c.dl, ImVec2(x + 9, y + 1), cf, col(c.p.text, alpha), chip_label(rc));
+                x += w + 4;
+            }
+            y += chip_height() + 4;
+        }
+    }
+
     if (first && !own) ui::avatar(c.dl, ImVec2(c.x, a.y), avatar, l.name, alpha);
 
-    advance(b.y - cur.y);
+    // ↩ and 😊 beside the column while the pointer is over the row (or its
+    // reaction menu is open), vertically centered on the row.
+    if (actionable) {
+        ImVec2 ra(c.x, top), rb(c.x + c.width, top + row_h);
+        bool over = c.in.interactive && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                    ImGui::IsMouseHoveringRect(ra, rb, false);
+        bool open = c.in.menu_open == l.id;
+        float ax = own ? col_x - gap - actions_w : col_x + col_w + gap;
+        float ay = std::round(top + (row_h - 28) / 2);
+        if (over || open) {
+            if (action_button(c, "##reply", ImVec2(ax, ay), "↩", alpha)) c.ev.reply = &l;
+            if (action_button(c, "##react", ImVec2(ax + 30, ay), "😊", alpha)) c.ev.react_menu = l.id;
+        }
+        if (open) {
+            c.ev.menu_visible = true;
+            c.ev.menu_min = ImVec2(ax, ay);
+            c.ev.menu_max = ImVec2(ax + actions_w, ay + 28);
+            c.ev.menu_left = own;
+        }
+    }
+    ImGui::PopID();
+
+    ImGui::SetCursorScreenPos(cur);
+    advance(top + row_h - cur.y);
 }
 
 // .history-top: a "Load earlier messages" link or "This is the beginning
@@ -373,13 +613,13 @@ bool same_lane(const ChatLine& a, const ChatLine& b) {
 
 } // namespace
 
-bool draw_chat_view(const std::vector<ChatLine>& lines, const Palette& p, bool compact, bool narrow,
-                    HistoryTop top) {
+ChatViewEvents draw_chat_view(const ChatViewInput& in, const Palette& p, bool compact, bool narrow) {
     ImVec2 start = ImGui::GetCursorScreenPos();
-    Ctx c{ ImGui::GetWindowDrawList(), p, start.x, ImGui::GetContentRegionAvail().x, compact, narrow, {} };
+    Ctx c{ ImGui::GetWindowDrawList(), p, start.x, ImGui::GetContentRegionAvail().x, compact, narrow, in, {}, {} };
+    const std::vector<ChatLine>& lines = in.lines;
 
     advance(12); // .messages-box padding-top
-    bool load = history_top(c, top);
+    c.ev.load_older = history_top(c, in.top);
     int last_day = -1;
     const ChatLine* prev = nullptr; // previous bubble, if the previous item was one
     for (const ChatLine& l : lines) {
@@ -411,12 +651,12 @@ bool draw_chat_view(const std::vector<ChatLine>& lines, const Palette& p, bool c
     ImGui::Dummy(ImVec2(c.width, 0));
 
     // Links: hand cursor on hover, open in the browser on click.
-    if (ImGui::IsWindowHovered())
+    if (in.interactive && ImGui::IsWindowHovered())
         for (const Ctx::Link& lk : c.links)
             if (ImGui::IsMouseHoveringRect(lk.a, lk.b)) {
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 ImGui::SetTooltip("%s", lk.href.c_str());
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open_link(lk.href);
             }
-    return load;
+    return c.ev;
 }
