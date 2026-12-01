@@ -48,7 +48,8 @@ add_library(imgui STATIC
 )
 target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 # 32-bit characters: emoji live above U+FFFF.
-target_compile_definitions(imgui PUBLIC IMGUI_USE_WCHAR32)
+target_compile_definitions(imgui PUBLIC IMGUI_USE_WCHAR32
+  IMGUI_USER_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/src/imconfig_app.h")
 target_link_libraries(imgui PUBLIC PkgConfig::GLFW OpenGL::GL)
 
 # Fonts, so the desktop app renders text exactly like the web client does on
@@ -121,7 +122,7 @@ add_executable(tcp-chat-desktop
   src/main.cpp
   src/app.cpp
   src/settings.c
-  src/theme.cpp
+  src/theme.c
   src/chat_view.cpp
   src/settings_ui.cpp
   src/stb_image_impl.cpp

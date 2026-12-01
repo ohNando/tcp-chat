@@ -132,7 +132,7 @@ void color_row(Ctx& c, const char* label, int32_t& value, const ImVec4& theme_co
     ImGui::PushID(label);
     if (ImGui::InvisibleButton("##swatch", ImVec2(44, 30))) ImGui::OpenPopup("picker");
     ImVec2 a = c.at(sx, mid - 15), b(a.x + 44, a.y + 30);
-    ImVec4 shown = value >= 0 ? rgb_to_vec(value) : theme_color;
+    ImVec4 shown = value >= 0 ? ImVec4(rgb_color(value)) : theme_color;
     dl->AddRectFilled(ImVec2(a.x + 2, a.y + 2), ImVec2(b.x - 2, b.y - 2), col(shown), 6);
     dl->AddRect(a, b, col(c.p.border), 8);
 
@@ -145,7 +145,7 @@ void color_row(Ctx& c, const char* label, int32_t& value, const ImVec4& theme_co
         if (ImGui::ColorPicker3("##pick", rgb,
                                 ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoInputs |
                                     ImGuiColorEditFlags_PickerHueBar)) {
-            value = vec_to_rgb(ImVec4(rgb[0], rgb[1], rgb[2], 1));
+            value = color_rgb(Color{ rgb[0], rgb[1], rgb[2], 1 });
             c.changed = true;
         }
         ImGui::EndPopup();
@@ -170,7 +170,7 @@ void colors(Ctx& c) {
     section(c, "Colors");
     Settings base = c.s;
     base.accent = base.own_bubble = base.other_bubble = -1;
-    Palette tp = resolve_theme(base);
+    Palette tp = resolve_theme(&base);
     color_row(c, "Accent", c.s.accent, tp.accent);
     color_row(c, "My messages", c.s.own_bubble, tp.own_bubble);
     color_row(c, "Their messages", c.s.other_bubble, tp.other_bubble);

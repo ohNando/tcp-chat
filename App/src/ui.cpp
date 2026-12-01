@@ -432,3 +432,57 @@ bool input(const char* id, const char* hint, char* buf, size_t size, float width
 }
 
 } // namespace ui
+
+void apply_style(const Palette& p, const Settings& s) {
+    ui::root_px = !std::strcmp(s.font_size, "small") ? 13.5f : !std::strcmp(s.font_size, "large") ? 17.0f : 15.0f;
+
+    ImGuiStyle& st = ImGui::GetStyle();
+    st = ImGuiStyle(); // start from defaults so switching themes leaves no traces
+    if (p.dark) ImGui::StyleColorsDark(); else ImGui::StyleColorsLight();
+    st.FontSizeBase = ui::root_px * ui::EM;
+    st.FontScaleMain = 1.0f;
+
+    // Layout is placed by hand in CSS pixels; ImGui only lays out popups.
+    st.WindowPadding = ImVec2(0, 0);
+    st.FramePadding = ImVec2(14, 10);
+    st.ItemSpacing = ImVec2(10, 10);
+    st.WindowRounding = 0;
+    st.ChildRounding = 0;
+    st.FrameRounding = 10;
+    st.PopupRounding = 14;
+    st.GrabRounding = 8;
+    st.ScrollbarRounding = 6;
+    st.ScrollbarSize = 8;
+    st.WindowBorderSize = 0;
+    st.ChildBorderSize = 0;
+    st.PopupBorderSize = 1;
+    st.FrameBorderSize = 0;
+
+    ImVec4* c = st.Colors;
+    c[ImGuiCol_Text] = p.text;
+    c[ImGuiCol_TextDisabled] = p.muted;
+    c[ImGuiCol_WindowBg] = p.bg;
+    c[ImGuiCol_ChildBg] = with_alpha(p.panel, 0);
+    c[ImGuiCol_PopupBg] = p.panel;
+    c[ImGuiCol_Border] = p.border;
+    c[ImGuiCol_FrameBg] = p.panel;
+    c[ImGuiCol_FrameBgHovered] = p.panel;
+    c[ImGuiCol_FrameBgActive] = p.panel;
+    c[ImGuiCol_Button] = p.accent;
+    c[ImGuiCol_ButtonHovered] = p.accent_hover;
+    c[ImGuiCol_ButtonActive] = p.accent_hover;
+    c[ImGuiCol_Header] = p.accent_soft;
+    c[ImGuiCol_HeaderHovered] = p.accent_soft;
+    c[ImGuiCol_HeaderActive] = p.accent_soft;
+    c[ImGuiCol_CheckMark] = p.accent;
+    c[ImGuiCol_SliderGrab] = p.accent;
+    c[ImGuiCol_SliderGrabActive] = p.accent_hover;
+    c[ImGuiCol_Separator] = p.border;
+    c[ImGuiCol_ScrollbarBg] = with_alpha(p.panel, 0);
+    c[ImGuiCol_ScrollbarGrab] = p.border;
+    c[ImGuiCol_ScrollbarGrabHovered] = p.muted;
+    c[ImGuiCol_ScrollbarGrabActive] = p.muted;
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.35f);
+    c[ImGuiCol_NavCursor] = with_alpha(p.accent, 0);
+    c[ImGuiCol_TextSelectedBg] = with_alpha(p.accent, 0.35f);
+}

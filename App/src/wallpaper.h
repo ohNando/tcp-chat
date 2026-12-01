@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "imgui.h"
 #include "settings.h"
 #include "theme.h"
 

@@ -60,7 +60,7 @@ App::App(const AutoRun& autorun) : autorun_(autorun) {
 }
 
 void App::applyLook() {
-    palette_ = resolve_theme(settings_);
+    palette_ = resolve_theme(&settings_);
     apply_style(palette_, settings_);
 }
 

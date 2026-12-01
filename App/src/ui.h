@@ -104,3 +104,6 @@ bool input(const char* id, const char* hint, char* buf, size_t size, float width
 float input_height();
 
 } // namespace ui
+
+// ImGui's style and colors for a palette, and the root font size.
+void apply_style(const Palette& p, const Settings& s);

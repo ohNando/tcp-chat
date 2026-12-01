@@ -2,6 +2,7 @@
 // a 380 px panel sliding over the right edge with a dimmed backdrop.
 #pragma once
 
+#include "imgui.h"
 #include "settings.h"
 #include "theme.h"
 #include "wallpaper.h"

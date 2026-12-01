@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "imgui.h"
 #include "chat_client.h"
 #include "theme.h"
 

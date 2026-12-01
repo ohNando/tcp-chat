@@ -1,4 +1,5 @@
 #include "wallpaper.h"
+#include "ui.h"
 
 #include <algorithm>
 #include <cmath>
@@ -179,7 +180,7 @@ Img make_gradient(const std::string& id, const Palette& t, float w, float h, flo
                 float dx = std::sin(ang), dy = -std::cos(ang);
                 float len = std::fabs(w * dx) + std::fabs(h * dy);
                 float tt = std::clamp(((px - w / 2) * dx + (py - h / 2) * dy) / len + 0.5f, 0.0f, 1.0f);
-                ImVec4 a = rgb_to_vec(0x2b1055), m = rgb_to_vec(0x7597de), b = rgb_to_vec(0xf6b38e);
+                ImVec4 a = rgb_color(0x2b1055), m = rgb_color(0x7597de), b = rgb_color(0xf6b38e);
                 auto mix = [](ImVec4 u, ImVec4 v, float k) {
                     return ImVec4(u.x + (v.x - u.x) * k, u.y + (v.y - u.y) * k, u.z + (v.z - u.z) * k, 1);
                 };
@@ -191,7 +192,7 @@ Img make_gradient(const std::string& id, const Palette& t, float w, float h, flo
             // aurora: three radial-gradient(ellipse at X Y, color, transparent N%)
             // layers over panel-alt; the first listed is on top.
             float* p = img.at(x, y);
-            p[0] = t.panel_alt.x, p[1] = t.panel_alt.y, p[2] = t.panel_alt.z, p[3] = 1;
+            p[0] = t.panel_alt.r, p[1] = t.panel_alt.g, p[2] = t.panel_alt.b, p[3] = 1;
             struct Layer { float cx, cy; ImVec4 c; float a, stop; };
             const Layer layers[] = {
                 { 0.50f, 1.00f, t.own_bubble, 0.30f, 0.60f },
@@ -212,7 +213,7 @@ Img make_gradient(const std::string& id, const Palette& t, float w, float h, flo
 
 std::string hex(const ImVec4& c) {
     char b[8];
-    std::snprintf(b, sizeof(b), "%06x", static_cast<unsigned>(vec_to_rgb(c)));
+    std::snprintf(b, sizeof(b), "%06x", static_cast<unsigned>(color_rgb(c)));
     return b;
 }
 
@@ -379,7 +380,7 @@ bool WallpaperRenderer::draw(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Setting
         if (rounding > 0) dl->AddImageRounded(t.id(), p0, p1, ImVec2(0, 0), uv1, IM_COL32_WHITE, rounding);
         else dl->AddImage(t.id(), zoomed(p0), zoomed(p1), ImVec2(0, 0), uv1);
     }
-    if (effects) dl->AddRectFilled(p0, p1, to_u32(p.bg, s.dim), rounding); // .wallpaper-dim
+    if (effects) dl->AddRectFilled(p0, p1, ui::col(p.bg, s.dim), rounding); // .wallpaper-dim
     dl->PopClipRect();
     return true;
 }

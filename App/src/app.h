@@ -6,6 +6,7 @@
 #include <future>
 #include <string>
 
+#include "imgui.h"
 #include "chat_client.h"
 #include "settings.h"
 #include "settings_ui.h"
