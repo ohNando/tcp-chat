@@ -9,6 +9,7 @@
 
 #include "imgui.h"
 #include "theme.h"
+#include "wallpaper.h"
 
 namespace ui {
 
@@ -107,3 +108,8 @@ float input_height();
 
 // ImGui's style and colors for a palette, and the root font size.
 void apply_style(const Palette& p, const Settings& s);
+
+// The chat background in p0..p1 (see wallpaper.h); false if there is none.
+// A swatch preview passes effects = false and a corner radius.
+bool draw_wallpaper(ImDrawList* dl, Wallpaper* wp, ImVec2 p0, ImVec2 p1, const Settings& s, const Palette& p,
+                    bool effects = true, float rounding = 0);

@@ -23,7 +23,7 @@ const float PANEL_W = 380, PAD_X = 20, PAD_TOP = 16, PAD_BOTTOM = 32;
 struct Ctx {
     const Palette& p;
     Settings& s;
-    WallpaperRenderer& wr;
+    Wallpaper* wr;
     float y = PAD_TOP;
     float width = PANEL_W - 2 * PAD_X;
     bool changed = false;
@@ -201,7 +201,7 @@ bool swatch(Ctx& c, float x, float y, float w, const char* id, const char* label
     ImVec2 sa(a.x + 6, a.y + 6), sb(b.x - 6, sa.y + 48);
     Settings preview = c.s;
     SETTINGS_SET(preview.wallpaper, id);
-    if (!c.wr.draw(dl, sa, sb, preview, c.p, false, 6)) dl->AddRectFilled(sa, sb, col(c.p.panel_alt), 6);
+    if (!draw_wallpaper(dl, c.wr, sa, sb, preview, c.p, false, 6)) dl->AddRectFilled(sa, sb, col(c.p.panel_alt), 6);
     dl->AddRect(sa, sb, col(c.p.border), 6);
     float tw = ui::text_width(f, label);
     ui::text(dl, ImVec2(a.x + (w - tw) / 2, sb.y + 4), f, col(c.p.text), label);
@@ -254,8 +254,8 @@ void background(Ctx& c, SettingsUi& ui) {
     const WallpaperInfo* list = wallpaper_list(&n);
     std::vector<std::pair<const char*, const char*>> items = { { "none", "None" } };
     for (int i = 0; i < n; i++) items.push_back({ list[i].id, list[i].name });
-    c.wr.syncCustom(c.s);
-    if (c.wr.hasCustom()) items.push_back({ "custom", "My image" });
+    wallpaper_sync_custom(c.wr, &c.s);
+    if (wallpaper_has_custom(c.wr)) items.push_back({ "custom", "My image" });
 
     const float gap = 8, w = (c.width - 3 * gap) / 4, h = swatch_height();
     for (size_t i = 0; i < items.size(); i++) {
@@ -278,7 +278,7 @@ void background(Ctx& c, SettingsUi& ui) {
     float up_h = up_f.line() + 16, up_w = ui::text_width(up_f, up_label) + 28;
     c.cursor(0, c.y);
     if (ui::button(up_label, c.p, ui::Button::Primary, up)) ui.pick_image = true;
-    if (c.wr.hasCustom()) {
+    if (wallpaper_has_custom(c.wr)) {
         Font link{ fonts.medium, rem(0.8f) };
         ui::ButtonOpts o;
         o.px = link.px;
@@ -310,7 +310,7 @@ void background(Ctx& c, SettingsUi& ui) {
         c.y += ui::input_height() + 4;
     }
 
-    const std::string& err = c.wr.syncCustom(c.s);
+    const std::string err = wallpaper_sync_custom(c.wr, &c.s);
     if (!err.empty()) {
         Font ef{ fonts.regular, rem(0.9f) };
         for (auto& l : ui::wrap(ef, err, c.width)) {
@@ -392,7 +392,7 @@ void connection(Ctx& c, const std::string& fp) {
 
 } // namespace
 
-bool draw_settings_panel(SettingsUi& ui, Settings& s, const Palette& p, WallpaperRenderer& wr,
+bool draw_settings_panel(SettingsUi& ui, Settings& s, const Palette& p, Wallpaper* wr,
                          const std::string& server_fp) {
     if (!ui.open) return false;
     const ImGuiViewport* vp = ImGui::GetMainViewport();

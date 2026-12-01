@@ -2,6 +2,8 @@
 // a 380 px panel sliding over the right edge with a dimmed backdrop.
 #pragma once
 
+#include <string>
+
 #include "imgui.h"
 #include "settings.h"
 #include "theme.h"
@@ -19,5 +21,5 @@ struct SettingsUi {
 // Draws the panel while ui.open is true. Returns true when a setting
 // changed (the caller re-applies the look and saves). `server_fp` is shown
 // in the Connection section when known.
-bool draw_settings_panel(SettingsUi& ui, Settings& s, const Palette& p, WallpaperRenderer& wr,
+bool draw_settings_panel(SettingsUi& ui, Settings& s, const Palette& p, Wallpaper* wr,
                          const std::string& server_fp);

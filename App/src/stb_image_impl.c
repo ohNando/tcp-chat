@@ -1,4 +1,4 @@
-// The one translation unit that compiles stb_image's implementation.
+/* The one translation unit that compiles stb_image's implementation. */
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG

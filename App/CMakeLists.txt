@@ -125,8 +125,8 @@ add_executable(tcp-chat-desktop
   src/theme.c
   src/chat_view.cpp
   src/settings_ui.cpp
-  src/stb_image_impl.cpp
-  src/wallpaper.cpp
+  src/stb_image_impl.c
+  src/wallpaper.c
   src/ui.cpp
   src/format.c
   src/emoji_font.cpp

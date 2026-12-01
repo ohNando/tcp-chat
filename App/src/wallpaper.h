@@ -1,69 +1,86 @@
-// Chat backgrounds, rendered to match Web/src/theme/wallpapers.js: the SVG
-// patterns are rasterized into tiles, the CSS gradients are computed with the
-// same formulas, and blur/dim work like the web's filter and dim layer.
-#pragma once
+/* Chat backgrounds, like Web/src/theme/wallpapers.js: SVG-like tiles,
+ * gradients, or the user's own picture, with blur. The pixels are made here
+ * and kept as OpenGL textures; ui.cpp draws them with ImGui. */
+#ifndef WALLPAPER_H
+#define WALLPAPER_H
 
-#include <map>
-#include <string>
-#include <vector>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stddef.h>
 
-#include "imgui.h"
 #include "settings.h"
 #include "theme.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define WALLPAPER_CACHE_MAX 48
+#define WALLPAPER_ERROR_MAX 512
 
 struct WallpaperInfo {
     const char* id;
     const char* name;
 };
 
-// Built-in wallpapers in display order (without "none" and "custom").
-const WallpaperInfo* wallpaper_list(int* count);
+/* The built-in backgrounds (not "none" or "custom"). */
+const struct WallpaperInfo* wallpaper_list(int* count);
 
-// An OpenGL texture made from an image file or generated pixels.
-class Texture {
-public:
-    Texture() = default;
-    Texture(const Texture&) = delete;
-    Texture& operator=(const Texture&) = delete;
-    ~Texture() { reset(); }
-
-    void loadPixels(const unsigned char* rgba, int w, int h);
-    void reset();
-
-    bool valid() const { return id_ != 0; }
-    ImTextureID id() const { return static_cast<ImTextureID>(id_); }
-    int width() const { return w_; }
-    int height() const { return h_; }
-
-private:
-    unsigned id_ = 0;
-    int w_ = 0, h_ = 0;
+struct Texture {
+    unsigned id;   /* OpenGL texture name, 0 = none */
+    int w, h;
 };
 
-class WallpaperRenderer {
-public:
-    // Fills [p0, p1] with the background in s.wallpaper; with `effects`
-    // also applies s.blur and the s.dim layer (off for settings swatches).
-    // Returns false (draws nothing) for "none" or a missing image.
-    bool draw(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Settings& s, const Palette& p, bool effects = true,
-              float rounding = 0);
-
-    // Loads s.wallpaper_path if it changed. Returns the error text of a
-    // failed load, or "".
-    const std::string& syncCustom(const Settings& s);
-    bool hasCustom() const { return !image_.empty(); }
-
-private:
-    Texture& cached(const std::string& key);
-
-    std::string custom_path_;
-    std::string custom_error_;
-    std::vector<unsigned char> image_; // decoded custom image, RGBA
-    int image_w_ = 0, image_h_ = 0;
-
-    std::map<std::string, Texture> cache_;   // tiles, gradients, blurred images
+struct CachedTexture {
+    char key[128];  /* what it shows: kind, colors, size, blur */
+    struct Texture tex;
 };
 
-// Asks for an image file with the desktop's file dialog (zenity or
-// kdialog). Returns "" when cancelled; sets *no_dialog when neither exists.
-std::string pick_image_file(bool* no_dialog);
+struct Wallpaper {
+    char custom_path[SETTINGS_PATH_MAX];
+    char custom_error[WALLPAPER_ERROR_MAX];
+    unsigned char* image;   /* decoded custom image, RGBA, or NULL */
+    int image_w, image_h;
+    struct CachedTexture cache[WALLPAPER_CACHE_MAX];  /* tiles, gradients, blurred images */
+    int cache_count;
+};
+
+/* Where a background texture goes: the rectangle (relative to the area's
+ * top left, in CSS px) and the texture coordinates at its corners. */
+struct WallpaperQuad {
+    unsigned texture;
+    float x0, y0, x1, y1;
+    float u0, v0, u1, v1;
+};
+
+void wallpaper_init(struct Wallpaper* wp);
+void wallpaper_free(struct Wallpaper* wp);   /* needs the GL context */
+
+/* Loads the user's picture when its path changed. Returns "" or why it
+ * cannot be shown. */
+const char* wallpaper_sync_custom(struct Wallpaper* wp, const struct Settings* s);
+bool wallpaper_has_custom(const struct Wallpaper* wp);
+
+/* The background for an area of w x h CSS px, blurred by blur_px. Returns
+ * false when there is none (or the custom picture cannot be loaded). */
+bool wallpaper_prepare(struct Wallpaper* wp, const struct Settings* s, const struct Palette* p, float w, float h,
+                       float blur_px, struct WallpaperQuad* out);
+
+/* The "Upload image…" file dialog (zenity or kdialog), on its own thread so
+ * the UI keeps drawing. */
+struct ImagePick {
+    int state;                 /* 0 idle, 1 running, 2 done; read and written atomically */
+    char path[SETTINGS_PATH_MAX];
+    bool no_dialog;            /* neither zenity nor kdialog is installed */
+    pthread_t thread;
+};
+
+bool image_pick_start(struct ImagePick* pick);
+/* True once when the dialog closed: path is "" when cancelled. */
+bool image_pick_poll(struct ImagePick* pick);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

@@ -86,8 +86,8 @@ private:
     char settings_path_[SETTINGS_PATH_MAX] = "";
     Palette palette_{};
     SettingsUi settings_ui_;
-    WallpaperRenderer wallpaper_;
-    std::future<std::pair<std::string, bool>> image_pick_;   // file dialog running on a thread
+    Wallpaper wallpaper_;
+    ImagePick image_pick_ = {};   // file dialog running on a thread
     bool look_dirty_ = false;   // re-apply the style before the next frame
     bool said_ = false;
     bool tried_ = false;        // connected at least once (for the login status line)

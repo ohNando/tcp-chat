@@ -486,3 +486,31 @@ void apply_style(const Palette& p, const Settings& s) {
     c[ImGuiCol_NavCursor] = with_alpha(p.accent, 0);
     c[ImGuiCol_TextSelectedBg] = with_alpha(p.accent, 0.35f);
 }
+
+// The background prepared by wallpaper.c, drawn into p0..p1. effects: the
+// blur (with transform: scale(1.08) to hide its edges) and the dim layer.
+bool draw_wallpaper(ImDrawList* dl, Wallpaper* wp, ImVec2 p0, ImVec2 p1, const Settings& s, const Palette& p,
+                    bool effects, float rounding) {
+    const float w = p1.x - p0.x, h = p1.y - p0.y;
+    const float blur_px = effects ? s.blur : 0;
+    WallpaperQuad q;
+    if (!wallpaper_prepare(wp, &s, &p, w, h, blur_px, &q)) return false;
+    const ImTextureID tex = static_cast<ImTextureID>(q.texture);
+
+    dl->PushClipRect(p0, p1, true);
+    if (rounding > 0) { // a swatch: the part of the quad inside the box, rounded
+        float iw = q.x1 - q.x0, ih = q.y1 - q.y0;
+        ImVec2 uv0(q.u0 + (0 - q.x0) / iw * (q.u1 - q.u0), q.v0 + (0 - q.y0) / ih * (q.v1 - q.v0));
+        ImVec2 uv1(q.u0 + (w - q.x0) / iw * (q.u1 - q.u0), q.v0 + (h - q.y0) / ih * (q.v1 - q.v0));
+        dl->AddImageRounded(tex, p0, p1, uv0, uv1, IM_COL32_WHITE, rounding);
+    } else {
+        const float zoom = blur_px > 0 ? 1.08f : 1.0f;
+        ImVec2 c((p0.x + p1.x) / 2, (p0.y + p1.y) / 2);
+        ImVec2 a(c.x + (p0.x + q.x0 - c.x) * zoom, c.y + (p0.y + q.y0 - c.y) * zoom);
+        ImVec2 b(c.x + (p0.x + q.x1 - c.x) * zoom, c.y + (p0.y + q.y1 - c.y) * zoom);
+        dl->AddImage(tex, a, b, ImVec2(q.u0, q.v0), ImVec2(q.u1, q.v1));
+    }
+    if (effects) dl->AddRectFilled(p0, p1, ui::col(p.bg, s.dim), rounding); // .wallpaper-dim
+    dl->PopClipRect();
+    return true;
+}

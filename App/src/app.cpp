@@ -31,6 +31,7 @@ static double now_s() {
 
 App::App(const AutoRun& autorun) : autorun_(autorun) {
     chat_client_init(&client_, nullptr);
+    wallpaper_init(&wallpaper_);
     settings_defaults(&settings_);
     settings_path(settings_path_, sizeof(settings_path_));
     settings_load(&settings_, settings_path_);
@@ -81,6 +82,7 @@ static bool is_notable(const ChatLine& l, const std::string& me) {
 
 App::~App() {
     chat_client_free(&client_);
+    wallpaper_free(&wallpaper_);
 }
 
 std::string App::safety(const char* name) const {
@@ -136,21 +138,14 @@ bool App::takeAttentionRequest() {
 // The file dialog is a separate program; run it on a thread so the window
 // keeps drawing (and the connection keeps its heartbeat) meanwhile.
 void App::pollImagePicker() {
-    if (settings_ui_.pick_image && !image_pick_.valid()) {
-        image_pick_ = std::async(std::launch::async, [] {
-            bool no_dialog = false;
-            std::string path = pick_image_file(&no_dialog);
-            return std::make_pair(path, no_dialog);
-        });
+    if (settings_ui_.pick_image && !settings_ui_.picking && image_pick_start(&image_pick_))
         settings_ui_.picking = true;
-    }
     settings_ui_.pick_image = false;
-    if (image_pick_.valid() && image_pick_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        auto [path, no_dialog] = image_pick_.get();
+    if (image_pick_poll(&image_pick_)) {
         settings_ui_.picking = false;
-        settings_ui_.no_dialog = no_dialog;
-        if (!path.empty()) {
-            SETTINGS_SET(settings_.wallpaper_path, path.c_str());
+        settings_ui_.no_dialog = image_pick_.no_dialog;
+        if (image_pick_.path[0]) {
+            SETTINGS_SET(settings_.wallpaper_path, image_pick_.path);
             SETTINGS_SET(settings_.wallpaper, "custom");
             look_dirty_ = true;
         }
@@ -260,7 +255,7 @@ void App::draw() {
     drawIdentityWarning();
     ImGui::End();
 
-    if (draw_settings_panel(settings_ui_, settings_, palette_, wallpaper_, client_.server_fp))
+    if (draw_settings_panel(settings_ui_, settings_, palette_, &wallpaper_, client_.server_fp))
         look_dirty_ = true;
     pollImagePicker();
 }
@@ -411,7 +406,7 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const Palette& p = palette_;
     // Wallpaper and dim behind everything in .chat-area, else panel-alt.
-    if (!wallpaper_.draw(dl, a, b, settings_, p)) dl->AddRectFilled(a, b, col(p.panel_alt));
+    if (!draw_wallpaper(dl, &wallpaper_, a, b, settings_, p)) dl->AddRectFilled(a, b, col(p.panel_alt));
 
     // .typing at the bottom: min-height 1.6em of 0.8rem, padding 2px 20px.
     Font typing{ fonts.italic, rem(0.8f) };
