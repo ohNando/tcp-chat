@@ -1,9 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
 project(tcp_chat_desktop LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# The app is written in C (C11); only the files that call Dear ImGui are C++,
+# kept to C++11 without exceptions or RTTI so they stay C-like.
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON) # for clangd
 
 if(NOT CMAKE_BUILD_TYPE)
@@ -133,7 +137,8 @@ add_executable(tcp-chat-desktop
   src/emoji_cbdt.c
 )
 target_include_directories(tcp-chat-desktop PRIVATE ${stb_SOURCE_DIR})
-target_compile_options(tcp-chat-desktop PRIVATE -Wall -Wextra)
+target_compile_options(tcp-chat-desktop PRIVATE -Wall -Wextra
+  $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti>)
 target_compile_definitions(tcp-chat-desktop PRIVATE FONT_DIR="${FONT_DIR}")
 target_link_libraries(tcp-chat-desktop PRIVATE imgui chat_client Threads::Threads)
 
