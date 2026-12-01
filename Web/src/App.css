@@ -582,6 +582,13 @@ button.reaction.mine {
 .msg-row.other .emoji-picker.reaction-picker { left: 0; }
 .msg-row.own .emoji-picker.reaction-picker { left: auto; right: 0; }
 
+/* No room above (near the top of the list): open below the buttons. */
+.quick-reactions.below,
+.emoji-picker.reaction-picker.below {
+  top: calc(100% + 4px);
+  bottom: auto;
+}
+
 /* The message being answered, above the input box. */
 .reply-bar {
   display: flex;

@@ -162,12 +162,22 @@ function Reactions({ list, me, onToggle }) {
 // Reply and react buttons shown when the pointer is over a message.
 function MessageActions({ onReply, onReact }) {
   const [picking, setPicking] = useState(null) // null | 'quick' | 'all'
+  const actions = useRef(null)
   const pick = (emoji) => {
     onReact(emoji)
     setPicking(null)
   }
+  // The menu and the picker open above the buttons; near the top of the list
+  // there is no room for that, so they open below instead.
+  useLayoutEffect(() => {
+    const popup = actions.current?.querySelector('.quick-reactions, .reaction-picker')
+    const list = actions.current?.closest('.messages-box')
+    if (!popup || !list) return
+    popup.classList.remove('below')
+    if (popup.getBoundingClientRect().top < list.getBoundingClientRect().top) popup.classList.add('below')
+  }, [picking])
   return (
-    <div className={`msg-actions${picking ? ' open' : ''}`}>
+    <div className={`msg-actions${picking ? ' open' : ''}`} ref={actions}>
       <button type="button" className="icon" title="Reply" aria-label="Reply" onClick={onReply}>↩</button>
       <button type="button" className="icon" title="React" aria-label="React"
               onClick={() => setPicking((p) => (p ? null : 'quick'))}>😊</button>
