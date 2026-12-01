@@ -130,6 +130,7 @@ add_executable(tcp-chat-desktop
   src/ui.cpp
   src/format.c
   src/emoji_font.cpp
+  src/emoji_cbdt.c
 )
 target_include_directories(tcp-chat-desktop PRIVATE ${stb_SOURCE_DIR})
 target_compile_options(tcp-chat-desktop PRIVATE -Wall -Wextra)

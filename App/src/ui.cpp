@@ -42,12 +42,12 @@ static void font_file(const char* name, char* out, size_t cap) {
         exe[n] = '\0';
         char* slash = strrchr(exe, '/');
         if (slash) *slash = '\0';
-        snprintf(out, cap, "%s/fonts/%s", exe, name);
-        if (exists(out)) return;
+        int len = snprintf(out, cap, "%s/fonts/%s", exe, name);
+        if (len > 0 && (size_t)len < cap && exists(out)) return; /* a cut path is not tried */
     }
 #ifdef FONT_DIR
-    snprintf(out, cap, "%s/%s", FONT_DIR, name);
-    if (exists(out)) return;
+    int len = snprintf(out, cap, "%s/%s", FONT_DIR, name);
+    if (len > 0 && (size_t)len < cap && exists(out)) return;
 #endif
     out[0] = '\0';
 }
