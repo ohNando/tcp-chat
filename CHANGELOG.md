@@ -8,6 +8,10 @@ change between minor versions). Planned work is in
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-01
+
+The desktop app in C, and two fixes.
+
 ### Changed
 
 - The desktop app is written in C now. Only the files that call Dear ImGui
@@ -123,7 +127,8 @@ A rewrite of the original project.
 The original learning project: a thread-per-client TCP chat server and
 client in C, with an early React front end through libwebsockets.
 
-[Unreleased]: https://github.com/ohNando/tcp-chat/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/ohNando/tcp-chat/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/ohNando/tcp-chat/releases/tag/v0.5.1
 [0.5.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.5.0
 [0.4.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.4.0
 [0.3.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.3.0
