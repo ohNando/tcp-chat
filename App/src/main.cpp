@@ -40,9 +40,10 @@ static bool save_ppm(const char* path, int w, int h) {
 /* One line of a --script file:
  *   <seconds> move X Y      pointer to X, Y (window pixels)
  *   <seconds> click X Y     move there, press and release the left button
+ *   <seconds> wheel DY      scroll the mouse wheel (positive = up)
  *   <seconds> type TEXT     type the rest of the line
  *   <seconds> key NAME      enter or escape */
-enum { EV_MOVE, EV_DOWN, EV_UP, EV_TYPE, EV_KEY };
+enum { EV_MOVE, EV_DOWN, EV_UP, EV_WHEEL, EV_TYPE, EV_KEY };
 struct ScriptEvent {
     double at;
     int kind;
@@ -79,6 +80,8 @@ static int script_load(const char* path) {
             script_add(at, EV_MOVE, x, y, NULL);
             script_add(at + 0.02, EV_DOWN, x, y, NULL); /* a frame later, like a real press */
             script_add(at + 0.08, EV_UP, x, y, NULL);
+        } else if (!std::strcmp(verb, "wheel") && std::sscanf(rest, "%f", &y) == 1) {
+            script_add(at, EV_WHEEL, 0, y, NULL);
         } else if (!std::strcmp(verb, "type")) {
             script_add(at, EV_TYPE, 0, 0, rest);
         } else if (!std::strcmp(verb, "key")) {
@@ -98,6 +101,7 @@ static void script_run(double elapsed) {
             case EV_MOVE: io.AddMousePosEvent(e->x, e->y); break;
             case EV_DOWN: io.AddMouseButtonEvent(ImGuiMouseButton_Left, true); break;
             case EV_UP: io.AddMouseButtonEvent(ImGuiMouseButton_Left, false); break;
+            case EV_WHEEL: io.AddMouseWheelEvent(0, e->y); break;
             case EV_TYPE: io.AddInputCharactersUTF8(e->text); break;
             case EV_KEY: {
                 ImGuiKey k = !std::strcmp(e->text, "escape") ? ImGuiKey_Escape : ImGuiKey_Enter;

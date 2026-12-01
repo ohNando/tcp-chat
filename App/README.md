@@ -99,7 +99,7 @@ tcp-chat-desktop [--connect host port name] [--say text] [--settings] [--emoji] 
 | `--wallpaper` | `none`, `dots`, `grid`, `waves`, `bubbles`, `aurora`, `dusk` or an image file (this run only) |
 | `--size` | window size, default `1000x680` |
 | `--screenshot` | render in a hidden window, save a PPM after `--wait` seconds, exit |
-| `--script` | timed input for tests: lines like `3.2 click 404 327`, `3.5 type hello`, `3.7 key enter` (also `move X Y`, `key escape`) |
+| `--script` | timed input for tests: lines like `3.2 click 404 327`, `3.5 type hello`, `3.7 key enter` (also `move X Y`, `wheel DY`, `key escape`) |
 
 Most of these exist for automated screenshots, for example:
 
