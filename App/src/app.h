@@ -78,6 +78,7 @@ struct App {
     int menu_mode;                 /* 1 quick reactions, 2 all emoji */
     bool menu_left;                /* buttons left of the bubble (own message) */
     float menu_x0, menu_y0, menu_x1, menu_y1;  /* where its buttons are this frame */
+    float msgs_top;                /* top of the message list: menus above it open below instead */
     uint64_t scroll_to, flash_id;
     double flash_since;
 

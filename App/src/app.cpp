@@ -441,6 +441,7 @@ static void draw_chat_area(struct App* app, ImVec2 a, ImVec2 b) {
     }
 
     /* .messages-box: scrolls, padding 12px 16px 8px. */
+    app->msgs_top = a.y;
     ImGui::SetCursorScreenPos(a);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 0));
     const float msgs_h = b.y - a.y - typing_h;
@@ -659,11 +660,12 @@ static void picked(struct App* app, enum PickTarget target, const char* emoji) {
 }
 
 /* .emoji-picker: 340px wide, at most 300px tall, above `bottom`, from `x`
- * (or ending at `x` when align_right). The message box's picker stays open
- * so several emoji can be added in a row; a reaction closes it. Returns
- * false when it should close. */
-static bool draw_emoji_picker(struct App* app, const char* id, float x, float bottom, bool align_right,
-                              enum PickTarget target) {
+ * (or ending at `x` when align_right). Without room for it above `top_limit`
+ * it opens at `flip_top` instead. The message box's picker stays open so
+ * several emoji can be added in a row; a reaction closes it. Returns false
+ * when it should close. */
+static bool draw_emoji_picker(struct App* app, const char* id, float x, float bottom, float top_limit,
+                              float flip_top, bool align_right, enum PickTarget target) {
     const struct Palette* p = &app->palette;
     const bool keep_open = target == PICK_INPUT;
     struct Font h4 = font(fonts.bold, rem(0.72f));
@@ -676,7 +678,7 @@ static bool draw_emoji_picker(struct App* app, const char* id, float x, float bo
     for (size_t g = 0; g < GROUP_COUNT; g++) content_h += 6 + font_line(h4) + 4 + ((groups[g].count + 7) / 8) * cell_h;
     content_h += 10;
     const float height = minf(300.0f, content_h + 2);
-    ImVec2 pos(align_right ? x - width : x, bottom - height);
+    ImVec2 pos(align_right ? x - width : x, bottom - height < top_limit ? flip_top : bottom - height);
 
     /* Shadow (0 10px 28px rgba(0, 0, 0, 0.3)) in its own window under the picker. */
     ImGui::SetNextWindowPos(ImVec2(pos.x - 30, pos.y - 20));
@@ -751,7 +753,8 @@ static void draw_reaction_menu(struct App* app) {
 
     if (app->menu_mode == 2) { /* .emoji-picker.reaction-picker */
         float x = app->menu_left ? menu_max.x : menu_min.x;
-        bool keep = draw_emoji_picker(app, "reaction", x, menu_min.y - 4, app->menu_left, PICK_REACTION);
+        bool keep = draw_emoji_picker(app, "reaction", x, menu_min.y - 4, app->msgs_top, menu_max.y + 4,
+                                      app->menu_left, PICK_REACTION);
         /* A press on the ↩ 😊 buttons is left to them (😊 toggles the menu). */
         bool on_buttons =
             ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMouseHoveringRect(menu_min, menu_max, false);
@@ -761,7 +764,10 @@ static void draw_reaction_menu(struct App* app) {
     const float cell = 32, gap = 2, pad = 4;
     const int n = 7;
     const float w = pad * 2 + n * cell + (n - 1) * gap + 2, h = pad * 2 + cell + 2;
-    ImVec2 pos(app->menu_left ? menu_max.x - w : menu_min.x, menu_min.y - 4 - h);
+    /* Above the buttons, or below them when the list has no room above. */
+    float top = menu_min.y - 4 - h;
+    if (top < app->msgs_top) top = menu_max.y + 4;
+    ImVec2 pos(app->menu_left ? menu_max.x - w : menu_min.x, top);
 
     /* box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25), in a window under the menu */
     ImGui::SetNextWindowPos(ImVec2(pos.x - 24, pos.y - 16));
@@ -911,7 +917,7 @@ static void draw_input_form(struct App* app, ImVec2 at, float width) {
     if (ui_button("Send", p, UI_BUTTON_PRIMARY, &o) || (enter && online)) submit_input(app);
 
     /* The message box's picker: left 10px, 6px above the form. */
-    if (app->emoji_open) app->emoji_open = draw_emoji_picker(app, "input", at.x + 10, at.y - 6, false, PICK_INPUT);
+    if (app->emoji_open) app->emoji_open = draw_emoji_picker(app, "input", at.x + 10, at.y - 6, -1e9f, 0, false, PICK_INPUT);
     if (app->menu_id) draw_reaction_menu(app);
 }
 
