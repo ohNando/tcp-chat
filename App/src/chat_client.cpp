@@ -328,13 +328,27 @@ void ChatClient::handleMessage(const message_t& m) {
                 seen_ids_.insert(m.id);
                 if (!oldest_id_ || m.id < oldest_id_) oldest_id_ = m.id;
             }
+            ChatLine line{ ChatLine::Chat, m.name, {}, m.text, m.timestamp, name_ == m.name, history, m.id,
+                           m.reply_to, m.reply_name, m.reply_text };
             if (m.flags & FLAG_PAGE) { // an older page: shown at once on HISTORY_END
-                page_.push_back(ChatLine{ ChatLine::Chat, m.name, {}, m.text, m.timestamp, name_ == m.name, true,
-                                          m.id });
+                page_.push_back(std::move(line));
                 break;
             }
             if (!history) typing_.erase(m.name); // the message ends their typing
-            addLine(ChatLine::Chat, m.text, m.name, m.timestamp, name_ == m.name, history, {}, m.id);
+            if (lines_.size() >= MAX_LINES) lines_.erase(lines_.begin(), lines_.begin() + MAX_LINES / 10);
+            lines_.push_back(std::move(line));
+            lines_version_++;
+            break;
+        }
+        case FT_REACTIONS: {
+            std::vector<Reaction> list;
+            for (uint8_t i = 0; i < m.reaction_count; i++) {
+                Reaction r{ m.reactions[i].emoji, m.reactions[i].count, {} };
+                for (uint8_t k = 0; k < m.reactions[i].shown; k++) r.names.push_back(m.reactions[i].names[k]);
+                list.push_back(std::move(r));
+            }
+            if (list.empty()) reactions_.erase(m.id);
+            else reactions_[m.id] = std::move(list);
             break;
         }
         case FT_HISTORY_END:
@@ -396,7 +410,7 @@ bool ChatClient::sendMessage(const message_t& m, bool final) {
     return true;
 }
 
-bool ChatClient::sendText(const std::string& text) {
+bool ChatClient::sendText(const std::string& text, uint64_t reply_to) {
     if (state_ != ConnState::Chatting) return false;
     if (!text_valid(text.c_str())) {
         addLine(ChatLine::Error, "Message is empty, too long or has control characters.");
@@ -404,7 +418,17 @@ bool ChatClient::sendText(const std::string& text) {
     }
     message_init(scratch_.get(), FT_MSG);
     std::snprintf(scratch_->text, sizeof(scratch_->text), "%s", text.c_str());
+    scratch_->reply_to = reply_to;
     typing_active_ = false; // the message itself tells others we stopped
+    return sendMessage(*scratch_);
+}
+
+bool ChatClient::react(uint64_t id, const std::string& emoji, bool on) {
+    if (state_ != ConnState::Chatting || !id || !emoji_valid(emoji.c_str())) return false;
+    message_init(scratch_.get(), FT_REACT);
+    scratch_->id = id;
+    std::snprintf(scratch_->emoji, sizeof(scratch_->emoji), "%s", emoji.c_str());
+    scratch_->on = on ? 1 : 0;
     return sendMessage(*scratch_);
 }
 
@@ -533,6 +557,6 @@ void ChatClient::addLine(ChatLine::Kind kind, std::string text, std::string name
     if (ts == 0)
         ts = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
-    lines_.push_back(ChatLine{ kind, std::move(name), std::move(to), std::move(text), ts, own, history, id });
+    lines_.push_back(ChatLine{ kind, std::move(name), std::move(to), std::move(text), ts, own, history, id, 0, {}, {} });
     lines_version_++;
 }

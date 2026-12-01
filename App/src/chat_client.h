@@ -32,6 +32,15 @@ struct ChatLine {
     bool own;
     bool history;       // replayed by the server when we joined
     uint64_t id = 0;    // the server's message id (Chat only; 0 = not stored)
+    // A reply: the quoted message (name is "" if it no longer exists).
+    uint64_t reply_to = 0;
+    std::string reply_name, reply_text;
+};
+
+struct Reaction {
+    std::string emoji;
+    int count = 0;                  // everybody who reacted
+    std::vector<std::string> names; // the first few of them
 };
 
 class ChatClient {
@@ -48,7 +57,12 @@ public:
     void disconnect();
     void poll();
 
-    bool sendText(const std::string& text);
+    // `reply_to`: server id of the message being answered (0 = none).
+    bool sendText(const std::string& text, uint64_t reply_to = 0);
+    // Adds (on) or removes our reaction to a stored message.
+    bool react(uint64_t id, const std::string& emoji, bool on);
+    // Reactions by server message id.
+    const std::map<uint64_t, std::vector<Reaction>>& reactions() const { return reactions_; }
     bool requestUsers();
 
     // ---- older messages ----------------------------------------------------
@@ -135,6 +149,7 @@ private:
     std::vector<ChatLine> lines_;
     uint64_t lines_version_ = 0;
     std::set<uint64_t> seen_ids_;   // chats on screen, by server id
+    std::map<uint64_t, std::vector<Reaction>> reactions_;
     uint64_t oldest_id_ = 0;
     int has_older_ = -1;
     bool loading_older_ = false;
