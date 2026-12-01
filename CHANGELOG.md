@@ -8,6 +8,10 @@ change between minor versions). Planned work is in
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
+History that survives restarts, replies, reactions and formatting.
+
 ### Added
 
 - Persistent room history in SQLite on the server (`-s` database file,
@@ -106,7 +110,8 @@ A rewrite of the original project.
 The original learning project: a thread-per-client TCP chat server and
 client in C, with an early React front end through libwebsockets.
 
-[Unreleased]: https://github.com/ohNando/tcp-chat/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/ohNando/tcp-chat/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.5.0
 [0.4.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.4.0
 [0.3.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.3.0
 [0.2.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.2.0
