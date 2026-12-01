@@ -264,6 +264,20 @@ static void draw_rich(struct Ctx* c, const struct Formatted* fmt, const struct L
     float y = top_left.y;
     for (int li = 0; li < L->line_count; li++) {
         const struct RichLine* ln = &L->lines[li];
+        /* Code backgrounds first: the words of one code span on a line share
+         * one box, like an inline <code> element. */
+        for (int pi = ln->first; pi < ln->first + ln->count; pi++) {
+            const struct Piece* pc = &L->pieces[pi];
+            if (!fmt->spans[pc->span].code) continue;
+            int last = pi;
+            while (last + 1 < ln->first + ln->count && L->pieces[last + 1].span == pc->span) last++;
+            struct Font f = span_font(&fmt->spans[pc->span]);
+            float h = f.px * 1.25f + 2;
+            float cy = y + (line_h - h) / 2;
+            float x0 = top_left.x + pc->x, x1 = top_left.x + L->pieces[last].x + L->pieces[last].w;
+            c->dl->AddRectFilled(ImVec2(x0, cy), ImVec2(x1, cy + h), IM_COL32(127, 127, 127, 46), 5);
+            pi = last;
+        }
         for (int pi = ln->first; pi < ln->first + ln->count; pi++) {
             const struct Piece* pc = &L->pieces[pi];
             const struct FormatSpan* s = &fmt->spans[pc->span];
@@ -272,11 +286,6 @@ static void draw_rich(struct Ctx* c, const struct Formatted* fmt, const struct L
             float x = top_left.x + pc->x;
             const char* text = fmt->text + pc->start;
             const char* vis_end = text + visible_len(text, pc->len);
-            if (s->code) {
-                float h = f.px * 1.25f + 2;
-                float cy = y + (line_h - h) / 2;
-                c->dl->AddRectFilled(ImVec2(x, cy), ImVec2(x + pc->w, cy + h), IM_COL32(127, 127, 127, 46), 5);
-            }
             ui_text(c->dl, ImVec2(x + pc->pad_l, y), f, color, text, text + pc->len);
             if (s->link) {
                 /* text-decoration: underline; text-underline-offset: 2px */
