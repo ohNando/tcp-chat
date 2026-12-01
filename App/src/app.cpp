@@ -11,12 +11,8 @@
 #include "chat_view.h"
 #include "core.h" // name_valid
 #include "imgui.h"
-#include "ui.h"
+#include "ui_compat.h"
 
-using ui::Font;
-using ui::col;
-using ui::fonts;
-using ui::rem;
 
 extern char** environ;
 
@@ -271,62 +267,62 @@ void App::drawLogin() {
 
     // .login-corner: the settings button, fixed 12px from the top right.
     ImGui::SetCursorScreenPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 12 - 38, vp->WorkPos.y + 12));
-    if (ui::icon_button("settings", "⚙️", p)) settings_ui_.open = true;
+    if (ui_icon_button("settings", "⚙️", p)) settings_ui_.open = true;
 
     // .login-screen: max-width 360px, padding 24px, a centered column with
     // 12px gaps. The desktop also asks for the server (the web page knows it).
     const float width = std::min(360.0f, vp->WorkSize.x) - 48, gap = 12;
-    Font h2{ fonts.bold, rem(1.9f) };
-    Font st{ fonts.regular, rem(0.85f) };
-    Font err{ fonts.regular, rem(0.9f) };
-    const float input_h = ui::input_height(), button_h = rem(1) * 1.45f + 20;
+    Font h2 = font(fonts.bold, rem(1.9f));
+    Font st = font(fonts.regular, rem(0.85f));
+    Font err = font(fonts.regular, rem(0.9f));
+    const float input_h = ui_input_height(), button_h = rem(1) * 1.45f + 20;
     const std::string error = client_.last_error;
     bool busy = client_.state != CONN_DISCONNECTED;
-    std::vector<ui::Line> err_lines = !busy && !error.empty() ? ui::wrap(err, error, width) : std::vector<ui::Line>();
+    std::vector<UiLineView> err_lines = !busy && !error.empty() ? ui_wrap(err, error, width) : std::vector<UiLineView>();
 
-    float total = h2.line() + gap + st.line() + gap + input_h + gap + input_h + gap + button_h;
-    if (!err_lines.empty()) total += gap + err_lines.size() * err.line();
+    float total = font_line(h2) + gap + font_line(st) + gap + input_h + gap + input_h + gap + button_h;
+    if (!err_lines.empty()) total += gap + err_lines.size() * font_line(err);
     float x = std::round(vp->WorkPos.x + (vp->WorkSize.x - width) / 2);
     float y = std::round(vp->WorkPos.y + std::max(24.0f, (vp->WorkSize.y - total) / 2));
 
-    float tw = ui::text_width(h2, "TCP Chat");
-    ui::text(dl, ImVec2(x + (width - tw) / 2, y), h2, col(p.text), "TCP Chat");
-    y += h2.line() + gap;
+    float tw = ui_text_width(h2, "TCP Chat");
+    ui_text(dl, ImVec2(x + (width - tw) / 2, y), h2, col(p.text), "TCP Chat");
+    y += font_line(h2) + gap;
 
     ConnState s = client_.state;
     ImVec4 dot = s == CONN_CHATTING ? p.ok : (s == CONN_DISCONNECTED && tried_) ? p.danger : p.warn;
     std::string status = statusText();
-    float sw = ui::status(nullptr, ImVec2(), p, dot, status);
-    ui::status(dl, ImVec2(x + (width - sw) / 2, y), p, dot, status);
-    y += st.line() + gap;
+    float sw = ui_status(nullptr, ImVec2(), p, dot, status);
+    ui_status(dl, ImVec2(x + (width - sw) / 2, y), p, dot, status);
+    y += font_line(st) + gap;
 
     // Server and port on one row.
     const float port_w = 96;
     ImGui::SetCursorScreenPos(ImVec2(x, y));
-    ui::input("##host", "Server", host_, sizeof(host_), width - port_w - 8, p, false);
+    ui_input("##host", "Server", host_, sizeof(host_), width - port_w - 8, p, false);
     ImGui::SetCursorScreenPos(ImVec2(x + width - port_w, y));
-    ui::input("##port", "Port", port_text_, sizeof(port_text_), port_w, p, false, ImGuiInputTextFlags_CharsDecimal);
+    ui_input("##port", "Port", port_text_, sizeof(port_text_), port_w, p, false, ImGuiInputTextFlags_CharsDecimal);
     y += input_h + gap;
 
     ImGui::SetCursorScreenPos(ImVec2(x, y));
-    bool enter = ui::input("##name", "Your name", name_, sizeof(name_), width, p, false,
+    bool enter = ui_input("##name", "Your name", name_, sizeof(name_), width, p, false,
                            ImGuiInputTextFlags_EnterReturnsTrue);
     y += input_h + gap;
 
     int port = std::atoi(port_text_);
     bool valid = name_valid(name_) && port > 0 && port < 65536 && host_[0];
     ImGui::SetCursorScreenPos(ImVec2(x, y));
-    ui::ButtonOpts o;
+    ButtonOpts o = ui_button_opts();
     o.width = width;
     o.disabled = busy || !valid;
-    if (ui::button("Join chat", p, ui::Button::Primary, o) || (enter && valid && !busy)) startConnect();
+    if (ui_button("Join chat", p, UI_BUTTON_PRIMARY, o) || (enter && valid && !busy)) startConnect();
     y += button_h;
 
     if (!err_lines.empty()) {
         y += gap;
         for (auto& l : err_lines) {
-            ui::text(dl, ImVec2(x, y), err, col(p.danger), l.text);
-            y += err.line();
+            ui_text(dl, ImVec2(x, y), err, col(p.danger), l.text);
+            y += font_line(err);
         }
     }
 }
@@ -368,9 +364,9 @@ void App::drawChat() {
 float App::drawHeader(ImVec2 at, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const Palette& p = palette_;
-    Font h1{ fonts.bold, rem(1.05f) };
-    Font st{ fonts.regular, rem(0.85f) };
-    const float titles_h = h1.line() + st.line();
+    Font h1 = font(fonts.bold, rem(1.05f));
+    Font st = font(fonts.regular, rem(0.85f));
+    const float titles_h = font_line(h1) + font_line(st);
     const float inner = std::max({ 40.0f, 38.0f, titles_h });
     const float h = 10 + inner + 10 + 1;
     const float mid = at.y + 10 + inner / 2;
@@ -378,12 +374,12 @@ float App::drawHeader(ImVec2 at, float width) {
     // .room-icon: 40px accent circle with "#" (1.3rem, 700)
     ImVec2 c(at.x + 16 + 20, mid);
     dl->AddCircleFilled(c, 20, col(p.accent), 48);
-    Font icon{ fonts.bold, rem(1.3f) };
-    float iw = ui::text_width(icon, "#");
-    ui::text(dl, ImVec2(c.x - iw / 2, c.y - icon.line() / 2), icon, col(p.accent_text), "#");
+    Font icon = font(fonts.bold, rem(1.3f));
+    float iw = ui_text_width(icon, "#");
+    ui_text(dl, ImVec2(c.x - iw / 2, c.y - font_line(icon) / 2), icon, col(p.accent_text), "#");
 
     float tx = at.x + 16 + 40 + 12, ty = mid - titles_h / 2;
-    ui::text(dl, ImVec2(tx, ty), h1, col(p.text), "TCP Chat");
+    ui_text(dl, ImVec2(tx, ty), h1, col(p.text), "TCP Chat");
     std::string status = statusText() + " · " + std::to_string(client_.user_count) + " online · signed in as " +
                          client_.name;
     if (client_.state == CONN_DISCONNECTED && reconnect_at_ > 0) {
@@ -393,10 +389,10 @@ float App::drawHeader(ImVec2 at, float width) {
     }
     ConnState s = client_.state;
     ImVec4 dot = s == CONN_CHATTING ? p.ok : s == CONN_DISCONNECTED ? p.danger : p.warn;
-    ui::status(dl, ImVec2(tx, ty + h1.line()), p, dot, status);
+    ui_status(dl, ImVec2(tx, ty + font_line(h1)), p, dot, status);
 
     ImGui::SetCursorScreenPos(ImVec2(at.x + width - 16 - 38, mid - 19));
-    if (ui::icon_button("settings", "⚙️", p)) settings_ui_.open = true;
+    if (ui_icon_button("settings", "⚙️", p)) settings_ui_.open = true;
 
     dl->AddLine(ImVec2(at.x, at.y + h - 0.5f), ImVec2(at.x + width, at.y + h - 0.5f), col(p.border));
     return h;
@@ -409,8 +405,8 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     if (!draw_wallpaper(dl, &wallpaper_, a, b, settings_, p)) dl->AddRectFilled(a, b, col(p.panel_alt));
 
     // .typing at the bottom: min-height 1.6em of 0.8rem, padding 2px 20px.
-    Font typing{ fonts.italic, rem(0.8f) };
-    const float typing_h = std::max(typing.px * 1.6f, typing.line()) + 4;
+    Font typing = font(fonts.italic, rem(0.8f));
+    const float typing_h = std::max(typing.px * 1.6f, font_line(typing)) + 4;
     const char* typing_names[CHAT_TYPING_MAX];
     int typing_count = chat_client_typing_names(&client_, typing_names, CHAT_TYPING_MAX);
     std::vector<std::string> names(typing_names, typing_names + typing_count);
@@ -420,7 +416,7 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     else if (names.size() > 2) t = std::to_string(names.size()) + " people are typing…";
     if (!t.empty()) {
         float box = typing_h - 4;
-        ui::text(dl, ImVec2(a.x + 20, b.y - typing_h + 2 + (box - typing.line()) / 2), typing, col(p.muted), t);
+        ui_text(dl, ImVec2(a.x + 20, b.y - typing_h + 2 + (box - font_line(typing)) / 2), typing, col(p.muted), t);
     }
 
     // .messages-box: scrolls, padding 12px 16px 8px.
@@ -496,10 +492,10 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
 }
 
 // .dm-banner: dm color, white .85rem text, padding 6px 16px, a "×" button.
-static std::vector<ui::Run> banner_runs(const std::string& to, const std::string& safety) {
-    Font base{ fonts.regular, rem(0.85f) };
-    Font strong{ fonts.bold, rem(0.85f) };
-    Font code{ fonts.mono, rem(0.8f) };
+static std::vector<UiRunS> banner_runs(const std::string& to, const std::string& safety) {
+    Font base = font(fonts.regular, rem(0.85f));
+    Font strong = font(fonts.bold, rem(0.85f));
+    Font code = font(fonts.mono, rem(0.8f));
     ImU32 white = IM_COL32_WHITE;
     return {
         { base, white, "🔒 Private message to " },
@@ -512,11 +508,11 @@ static std::vector<ui::Run> banner_runs(const std::string& to, const std::string
 float App::dmBannerHeight(float width) const {
     const char* to = dmTarget();
     if (!to) return 0;
-    Font close{ fonts.semibold, rem(1.2f) };
-    float close_w = ui::text_width(close, "×") + 12;
-    ImVec2 size = ui::flow(nullptr, ImVec2(), banner_runs(to, safety(to)), width - 32 - 12 - close_w,
+    Font close = font(fonts.semibold, rem(1.2f));
+    float close_w = ui_text_width(close, "×") + 12;
+    ImVec2 size = ui_flow(nullptr, ImVec2(), banner_runs(to, safety(to)), width - 32 - 12 - close_w,
                            rem(0.85f) * 1.45f);
-    return 6 + std::max(size.y, close.line()) + 6;
+    return 6 + std::max(size.y, font_line(close)) + 6;
 }
 
 void App::drawDmBanner(ImVec2 at, float width) {
@@ -524,23 +520,23 @@ void App::drawDmBanner(ImVec2 at, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     float h = dmBannerHeight(width);
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + h), col(palette_.dm));
-    Font close{ fonts.semibold, rem(1.2f) };
-    float close_w = ui::text_width(close, "×") + 12;
+    Font close = font(fonts.semibold, rem(1.2f));
+    float close_w = ui_text_width(close, "×") + 12;
     float text_w = width - 32 - 12 - close_w;
-    std::vector<ui::Run> runs = banner_runs(to, safety(to));
-    ImVec2 size = ui::flow(nullptr, ImVec2(), runs, text_w, rem(0.85f) * 1.45f);
-    ui::flow(dl, ImVec2(at.x + 16, at.y + (h - size.y) / 2), runs, text_w, rem(0.85f) * 1.45f);
+    std::vector<UiRunS> runs = banner_runs(to, safety(to));
+    ImVec2 size = ui_flow(nullptr, ImVec2(), runs, text_w, rem(0.85f) * 1.45f);
+    ui_flow(dl, ImVec2(at.x + 16, at.y + (h - size.y) / 2), runs, text_w, rem(0.85f) * 1.45f);
 
     // The close button: transparent, white "×", padding 0 6px.
-    ImVec2 ba(at.x + width - 16 - close_w, at.y + (h - close.line()) / 2);
+    ImVec2 ba(at.x + width - 16 - close_w, at.y + (h - font_line(close)) / 2);
     ImGui::SetCursorScreenPos(ba);
-    if (ImGui::InvisibleButton("##dm-close", ImVec2(close_w, close.line()))) dm_target_.clear();
+    if (ImGui::InvisibleButton("##dm-close", ImVec2(close_w, font_line(close)))) dm_target_.clear();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Back to the room");
-    ui::text(dl, ImVec2(ba.x + 6, ba.y), close, IM_COL32_WHITE, "×");
+    ui_text(dl, ImVec2(ba.x + 6, ba.y), close, IM_COL32_WHITE, "×");
 }
 
 float App::inputFormHeight() const {
-    return 1 + 10 + std::max({ 38.0f, ui::input_height(), rem(1) * 1.45f + 20 }) + 10;
+    return 1 + 10 + std::max({ 38.0f, ui_input_height(), rem(1) * 1.45f + 20 }) + 10;
 }
 
 void App::drawInputForm(ImVec2 at, float width) {
@@ -555,17 +551,17 @@ void App::drawInputForm(ImVec2 at, float width) {
     // Emoji button, the pill input, and "Send" (gap 8px, padding 10px 14px).
     float x = at.x + 14;
     ImGui::SetCursorScreenPos(ImVec2(x, mid - 19));
-    if (ui::icon_button("emoji", "😊", p, !online) || autorun_.open_emoji) {
+    if (ui_icon_button("emoji", "😊", p, !online) || autorun_.open_emoji) {
         emoji_open_ = !emoji_open_;
         autorun_.open_emoji = false;
     }
     x += 38 + 8;
 
-    Font send_f{ fonts.semibold, rem(1) };
-    float send_w = ui::text_width(send_f, "Send") + 36, send_h = send_f.line() + 20;
+    Font send_f = font(fonts.semibold, rem(1));
+    float send_w = ui_text_width(send_f, "Send") + 36, send_h = font_line(send_f) + 20;
     float input_w = at.x + width - 14 - send_w - 8 - x;
 
-    ImGui::SetCursorScreenPos(ImVec2(x, mid - ui::input_height() / 2));
+    ImGui::SetCursorScreenPos(ImVec2(x, mid - ui_input_height() / 2));
     if (focus_input_ && online) {
         ImGui::SetKeyboardFocusHere();
         focus_input_ = false;
@@ -580,7 +576,7 @@ void App::drawInputForm(ImVec2 at, float width) {
         reply_ = ReplyTarget();
     std::string hint = dmTarget() ? std::string("Private message to ") + dmTarget() + "…" : "Type a message…";
     ImGui::BeginDisabled(!online);
-    bool enter = ui::input("##message", hint.c_str(), input_, sizeof(input_), input_w, p, true,
+    bool enter = ui_input("##message", hint.c_str(), input_, sizeof(input_), input_w, p, true,
                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackAlways, track_cursor,
                            &input_cursor_);
     if (ImGui::IsItemEdited()) {
@@ -591,10 +587,10 @@ void App::drawInputForm(ImVec2 at, float width) {
 
     bool has_text = std::strspn(input_, " \t") != std::strlen(input_);
     ImGui::SetCursorScreenPos(ImVec2(at.x + width - 14 - send_w, mid - send_h / 2));
-    ui::ButtonOpts o;
+    ButtonOpts o = ui_button_opts();
     o.radius = send_h / 2;
     o.disabled = !online || !has_text;
-    if (ui::button("Send", p, ui::Button::Primary, o) || (enter && online)) submitInput();
+    if (ui_button("Send", p, UI_BUTTON_PRIMARY, o) || (enter && online)) submitInput();
 
     // The message box's picker: left 10px, 6px above the form; stays open
     // so several emoji can be added in a row.
@@ -629,10 +625,10 @@ void App::insertIntoInput(const char* text) {
 bool App::drawEmojiPicker(const char* id, float x, float bottom, bool align_right,
                           const std::function<void(const std::string&)>& pick, bool keep_open) {
     const Palette& p = palette_;
-    Font h4{ fonts.bold, rem(0.72f) };
-    Font emoji{ fonts.regular, rem(1.35f), 1.3f };
+    Font h4 = font(fonts.bold, rem(0.72f));
+    Font emoji = font_lh(fonts.regular, rem(1.35f), 1.3f);
     const float width = std::min(340.0f, ImGui::GetMainViewport()->WorkSize.x - 20);
-    const float cell_w = (width - 2 - 20) / 8, cell_h = emoji.line() + 8;
+    const float cell_w = (width - 2 - 20) / 8, cell_h = font_line(emoji) + 8;
 
     std::vector<std::pair<const char*, std::vector<std::string>>> groups;
     float content_h = 8;
@@ -645,7 +641,7 @@ bool App::drawEmojiPicker(const char* id, float x, float bottom, bool align_righ
             if (sp > i) list.push_back(all.substr(i, sp - i));
             i = sp + 1;
         }
-        content_h += 6 + h4.line() + 4 + ((list.size() + 7) / 8) * cell_h;
+        content_h += 6 + font_line(h4) + 4 + ((list.size() + 7) / 8) * cell_h;
         groups.push_back({ g[0], list });
     }
     content_h += 10;
@@ -659,7 +655,7 @@ bool App::drawEmojiPicker(const char* id, float x, float bottom, bool align_righ
     ImGui::Begin("##emoji-shadow", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
-    ui::shadow(ImGui::GetWindowDrawList(), ImVec2(pos.x + 4, pos.y + 4), ImVec2(pos.x + width - 4, pos.y + height),
+    ui_shadow(ImGui::GetWindowDrawList(), ImVec2(pos.x + 4, pos.y + 4), ImVec2(pos.x + width - 4, pos.y + height),
                14, 10, 28, 0.3f);
     ImGui::End();
 
@@ -683,8 +679,8 @@ bool App::drawEmojiPicker(const char* id, float x, float bottom, bool align_righ
         y += 6;
         std::string upper(name);
         for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        ui::spaced(dl, ImVec2(w0.x + 1 + 10 + 2, w0.y + y - scroll), h4, col(p.muted), upper, h4.px * 0.06f);
-        y += h4.line() + 4;
+        ui_spaced(dl, ImVec2(w0.x + 1 + 10 + 2, w0.y + y - scroll), h4, col(p.muted), upper, h4.px * 0.06f);
+        y += font_line(h4) + 4;
         for (size_t i = 0; i < list.size(); i++) {
             ImVec2 a(w0.x + 1 + 10 + (i % 8) * cell_w, w0.y + y + (i / 8) * cell_h - scroll);
             ImGui::SetCursorScreenPos(a);
@@ -693,8 +689,8 @@ bool App::drawEmojiPicker(const char* id, float x, float bottom, bool align_righ
             bool hovered = ImGui::IsItemHovered();
             ImGui::PopID();
             if (hovered) dl->AddRectFilled(a, ImVec2(a.x + cell_w, a.y + cell_h), col(p.accent_soft), 8);
-            float ew = ui::text_width(emoji, list[i]);
-            ui::text(dl, ImVec2(a.x + (cell_w - ew) / 2, a.y + 4), emoji, col(p.text), list[i]);
+            float ew = ui_text_width(emoji, list[i]);
+            ui_text(dl, ImVec2(a.x + (cell_w - ew) / 2, a.y + 4), emoji, col(p.text), list[i]);
             if (picked) {
                 pick(list[i]);
                 if (!keep_open) { // a reaction: one pick closes it
@@ -763,13 +759,13 @@ void App::drawUsers(ImVec2 a, ImVec2 b) {
     const float x = w0.x + 10, width = b.x - a.x - 1 - 20;
     float y = w0.y + 14 - scroll;
 
-    Font h3{ fonts.bold, rem(0.78f) };
-    ui::spaced(dl, ImVec2(x + 8, y), h3, col(p.muted), "ONLINE · " + std::to_string(users.size()), h3.px * 0.06f);
-    y += h3.line() + 8;
+    Font h3 = font(fonts.bold, rem(0.78f));
+    ui_spaced(dl, ImVec2(x + 8, y), h3, col(p.muted), "ONLINE · " + std::to_string(users.size()), h3.px * 0.06f);
+    y += font_line(h3) + 8;
 
-    Font name_f{ fonts.medium, rem(1) };
-    Font you_f{ fonts.regular, rem(0.85f) };
-    Font lock_f{ fonts.regular, rem(0.8f) };
+    Font name_f = font(fonts.medium, rem(1));
+    Font you_f = font(fonts.regular, rem(0.85f));
+    Font lock_f = font(fonts.regular, rem(0.8f));
     bool any_dm = false;
     for (const std::string& u : users) {
         bool self = u == client_.name;
@@ -797,32 +793,32 @@ void App::drawUsers(ImVec2 a, ImVec2 b) {
         }
 
         ImVec2 av(x + 8, y + 6);
-        ui::avatar(dl, av, 32, u);
+        ui_avatar(dl, av, 32, u);
         // .online-dot: 10px with a 2px panel-colored ring, at right/bottom -1px
         ImVec2 dc(av.x + 32 + 1 - 5, av.y + 32 + 1 - 5);
         dl->AddCircleFilled(dc, 5, col(p.panel), 16);
         dl->AddCircleFilled(dc, 3, col(p.ok), 16);
 
-        float tx = av.x + 32 + 10, ty = y + (row_h - name_f.line()) / 2;
-        ui::text(dl, ImVec2(tx, ty), name_f, col(p.text), u);
+        float tx = av.x + 32 + 10, ty = y + (row_h - font_line(name_f)) / 2;
+        ui_text(dl, ImVec2(tx, ty), name_f, col(p.text), u);
         if (self) {
-            float nw = ui::text_width(name_f, u) + ui::text_width(you_f, " ");
+            float nw = ui_text_width(name_f, u) + ui_text_width(you_f, " ");
             Font you = you_f;
-            you.lh = name_f.line() / you.px; // same line box: baselines line up
-            ui::text(dl, ImVec2(tx + nw, ty), you, col(p.muted), "(you)");
+            you.lh = font_line(name_f) / you.px; // same line box: baselines line up
+            ui_text(dl, ImVec2(tx + nw, ty), you, col(p.muted), "(you)");
         } else if (dm) {
-            float lw = ui::text_width(lock_f, "🔒");
-            ui::text(dl, ImVec2(rb.x - 8 - lw, y + (row_h - lock_f.line()) / 2), lock_f, col(p.text, 0.8f), "🔒");
+            float lw = ui_text_width(lock_f, "🔒");
+            ui_text(dl, ImVec2(rb.x - 8 - lw, y + (row_h - font_line(lock_f)) / 2), lock_f, col(p.text, 0.8f), "🔒");
         }
         y += row_h + 2;
     }
 
     if (any_dm) {
-        Font hint{ fonts.regular, rem(0.75f) };
+        Font hint = font(fonts.regular, rem(0.75f));
         y += 12 - 2;
-        for (auto& l : ui::wrap(hint, "Click a 🔒 name for an encrypted private message.", width - 16)) {
-            ui::text(dl, ImVec2(x + 8, y), hint, col(p.muted), l.text);
-            y += hint.line();
+        for (auto& l : ui_wrap(hint, "Click a 🔒 name for an encrypted private message.", width - 16)) {
+            ui_text(dl, ImVec2(x + 8, y), hint, col(p.muted), l.text);
+            y += font_line(hint);
         }
     }
     ImGui::SetCursorScreenPos(ImVec2(w0.x, y + 14));
@@ -842,8 +838,8 @@ void App::startReply(const ChatLine& l) {
 // .reply-bar: padding 6px 14px 6px 16px, gap 10px, a "×" icon button.
 float App::replyBarHeight() const {
     if (!reply_.id || dmTarget()) return 0;
-    Font title{ fonts.bold, rem(0.8f) }, text{ fonts.regular, rem(0.82f) };
-    return 1 + 6 + std::max(title.line() + text.line(), 38.0f) + 6;
+    Font title = font(fonts.bold, rem(0.8f)), text = font(fonts.regular, rem(0.82f));
+    return 1 + 6 + std::max(font_line(title) + font_line(text), 38.0f) + 6;
 }
 
 void App::drawReplyBar(ImVec2 at, float width) {
@@ -852,28 +848,28 @@ void App::drawReplyBar(ImVec2 at, float width) {
     const float h = replyBarHeight();
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + h), col(p.panel));
     dl->AddLine(ImVec2(at.x, at.y + 0.5f), ImVec2(at.x + width, at.y + 0.5f), col(p.border));
-    Font title{ fonts.bold, rem(0.8f) }, text{ fonts.regular, rem(0.82f) };
-    const float body_h = title.line() + text.line();
+    Font title = font(fonts.bold, rem(0.8f)), text = font(fonts.regular, rem(0.82f));
+    const float body_h = font_line(title) + font_line(text);
     const float mid = at.y + 1 + (h - 1) / 2;
     const float bx = at.x + 16, body_w = width - 16 - 14 - 38 - 10;
     // .reply-bar-body: border-left 3px accent, padding-left 8px
     dl->AddRectFilled(ImVec2(bx, mid - body_h / 2), ImVec2(bx + 3, mid + body_h / 2), col(p.accent));
     float tx = bx + 3 + 8, tw = body_w - 11;
-    ui::text(dl, ImVec2(tx, mid - body_h / 2), title, col(p.accent), "Replying to " + reply_.name);
+    ui_text(dl, ImVec2(tx, mid - body_h / 2), title, col(p.accent), "Replying to " + reply_.name);
     // white-space: nowrap; text-overflow: ellipsis (after collapsing lines)
     std::string line;
     for (char ch : reply_.text) line += (ch == '\n' || ch == '\t' || ch == '\r') ? ' ' : ch;
-    if (ui::text_width(text, line) > tw) {
-        while (!line.empty() && ui::text_width(text, line + "…") > tw) {
+    if (ui_text_width(text, line) > tw) {
+        while (!line.empty() && ui_text_width(text, line + "…") > tw) {
             size_t n = line.size() - 1;
             while (n > 0 && (static_cast<unsigned char>(line[n]) & 0xC0) == 0x80) n--;
             line.resize(n);
         }
         line += "…";
     }
-    ui::text(dl, ImVec2(tx, mid - body_h / 2 + title.line()), text, col(p.muted), line);
+    ui_text(dl, ImVec2(tx, mid - body_h / 2 + font_line(title)), text, col(p.muted), line);
     ImGui::SetCursorScreenPos(ImVec2(at.x + width - 14 - 38, mid - 19));
-    if (ui::icon_button("cancel-reply", "×", p)) reply_ = ReplyTarget();
+    if (ui_icon_button("cancel-reply", "×", p)) reply_ = ReplyTarget();
 }
 
 // .quick-reactions: six emoji and "+", 4px above the ↩ 😊 buttons.
@@ -904,7 +900,7 @@ void App::drawReactionMenu() {
     ImGui::Begin("##quick-shadow", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
-    ui::shadow(ImGui::GetWindowDrawList(), ImVec2(pos.x + 4, pos.y + 2), ImVec2(pos.x + w - 4, pos.y + h), h / 2, 6,
+    ui_shadow(ImGui::GetWindowDrawList(), ImVec2(pos.x + 4, pos.y + 2), ImVec2(pos.x + w - 4, pos.y + h), h / 2, 6,
                18, 0.25f);
     ImGui::End();
 
@@ -920,7 +916,7 @@ void App::drawReactionMenu() {
     ImGui::PopStyleColor(2);
     bool hovered_menu = ImGui::IsWindowHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    Font emoji{ fonts.regular, rem(1.2f), 1.0f }, plus{ fonts.bold, rem(1), 1.0f };
+    Font emoji = font_lh(fonts.regular, rem(1.2f), 1.0f), plus = font_lh(fonts.bold, rem(1), 1.0f);
     for (int i = 0; i < n; i++) {
         ImVec2 a(pos.x + 1 + pad + i * (cell + gap), pos.y + 1 + pad);
         ImGui::SetCursorScreenPos(a);
@@ -933,8 +929,8 @@ void App::drawReactionMenu() {
         const bool more = i == n - 1;
         const Font& f = more ? plus : emoji;
         const char* glyph = more ? "+" : QUICK_REACTIONS[i];
-        float gw = ui::text_width(f, glyph);
-        ui::text(dl, ImVec2(c.x - gw / 2, c.y - f.line() / 2), f, col(more ? p.muted : p.text), glyph);
+        float gw = ui_text_width(f, glyph);
+        ui_text(dl, ImVec2(c.x - gw / 2, c.y - font_line(f) / 2), f, col(more ? p.muted : p.text), glyph);
         if (clicked) {
             if (more) {
                 menu_mode_ = 2;
@@ -990,34 +986,34 @@ struct Dialog {
     float y = 0;
 
     void heading(const char* t, const ImVec4& color) {
-        Font f{ fonts.bold, rem(1.5f) };
-        ui::text(dl, ImVec2(at.x, at.y + y), f, col(color), t);
-        y += f.line() + 14;
+        Font f = font(fonts.bold, rem(1.5f));
+        ui_text(dl, ImVec2(at.x, at.y + y), f, col(color), t);
+        y += font_line(f) + 14;
     }
-    void para(const std::string& t, const ImVec4& color, Font f = Font{ fonts.regular, rem(1) }) {
-        for (auto& l : ui::wrap(f, t, width)) {
-            ui::text(dl, ImVec2(at.x, at.y + y), f, col(color), l.text);
-            y += f.line();
+    void para(const std::string& t, const ImVec4& color, Font f = font(fonts.regular, rem(1))) {
+        for (auto& l : ui_wrap(f, t, width)) {
+            ui_text(dl, ImVec2(at.x, at.y + y), f, col(color), l.text);
+            y += font_line(f);
         }
         y += 14;
     }
     // A "dt / dd" pair: bold label and a monospace fingerprint.
     void field(const char* label, const std::string& value, const Palette& p) {
-        Font dt{ fonts.semibold, rem(1) };
-        Font code{ fonts.mono, rem(0.8f) };
-        float lw = ui::text_width(dt, label) + 12;
-        ui::text(dl, ImVec2(at.x, at.y + y), dt, col(p.text), label);
+        Font dt = font(fonts.semibold, rem(1));
+        Font code = font(fonts.mono, rem(0.8f));
+        float lw = ui_text_width(dt, label) + 12;
+        ui_text(dl, ImVec2(at.x, at.y + y), dt, col(p.text), label);
         // word-break: break-all
         std::string rest = value;
-        float yy = y + (dt.line() - code.line()) / 2;
+        float yy = y + (font_line(dt) - font_line(code)) / 2;
         while (!rest.empty()) {
             size_t n = rest.size();
-            while (n > 1 && ui::text_width(code, std::string_view(rest).substr(0, n)) > width - lw) n--;
-            ui::text(dl, ImVec2(at.x + lw, at.y + yy), code, col(p.text), std::string_view(rest).substr(0, n));
+            while (n > 1 && ui_text_width(code, std::string_view(rest).substr(0, n)) > width - lw) n--;
+            ui_text(dl, ImVec2(at.x + lw, at.y + yy), code, col(p.text), std::string_view(rest).substr(0, n));
             rest.erase(0, n);
-            yy += code.line();
+            yy += font_line(code);
         }
-        y = std::max(y + dt.line(), yy) + 6;
+        y = std::max(y + font_line(dt), yy) + 6;
     }
 };
 
@@ -1057,7 +1053,7 @@ void App::drawIdentityWarning() {
                ":" + std::to_string(client_.port) + " from " + client_.known_path + ".",
            p.text);
     ImGui::SetCursorScreenPos(ImVec2(d.at.x, d.at.y + d.y));
-    if (ui::button("Close", p, ui::Button::Primary)) {
+    if (ui_button("Close", p, UI_BUTTON_PRIMARY)) {
         chat_client_reject_pending_key(&client_); // clears the warning state
         ImGui::CloseCurrentPopup();
     }

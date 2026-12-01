@@ -7,12 +7,8 @@
 #include <cstdio>
 #include <functional>
 
-#include "ui.h"
+#include "ui_compat.h"
 
-using ui::Font;
-using ui::col;
-using ui::fonts;
-using ui::rem;
 
 namespace {
 
@@ -42,32 +38,32 @@ void section(Ctx& c, const char* title) {
     ImVec2 a = c.at(0, c.y);
     c.dl()->AddLine(ImVec2(a.x, a.y + 0.5f), ImVec2(a.x + c.width, a.y + 0.5f), col(c.p.border));
     c.y += 1 + 14;
-    Font h3{ fonts.bold, rem(0.78f) };
+    Font h3 = font(fonts.bold, rem(0.78f));
     std::string upper(title);
     for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    ui::spaced(c.dl(), c.at(0, c.y), h3, col(c.p.muted), upper, h3.px * 0.06f);
-    c.y += h3.line() + 10;
+    ui_spaced(c.dl(), c.at(0, c.y), h3, col(c.p.muted), upper, h3.px * 0.06f);
+    c.y += font_line(h3) + 10;
 }
 void end_section(Ctx& c) { c.y += 14; }
 
 void note(Ctx& c, const char* text) {
-    Font f{ fonts.regular, rem(0.78f) };
+    Font f = font(fonts.regular, rem(0.78f));
     c.y += 8;
-    for (auto& l : ui::wrap(f, text, c.width)) {
-        ui::text(c.dl(), c.at(0, c.y), f, col(c.p.muted), l.text);
-        c.y += f.line();
+    for (auto& l : ui_wrap(f, text, c.width)) {
+        ui_text(c.dl(), c.at(0, c.y), f, col(c.p.muted), l.text);
+        c.y += font_line(f);
     }
 }
 
 /* ---------------- Theme ---------------- */
 
 float card_height() {
-    return 2 + 6 + 58 + 6 + Font{ fonts.medium, rem(0.8f) }.line() + 6 + 2;
+    return 2 + 6 + 58 + 6 + font_line(font(fonts.medium, rem(0.8f))) + 6 + 2;
 }
 
 bool theme_card(Ctx& c, float x, float y, float w, const char* id, const char* label, bool selected) {
     Palette t = theme_palette(id); // "" previews whatever the system picks now
-    Font name{ fonts.medium, rem(0.8f) };
+    Font name = font(fonts.medium, rem(0.8f));
     float h = card_height();
     c.cursor(x, y);
     ImGui::PushID(id[0] ? id : "system");
@@ -90,8 +86,8 @@ bool theme_card(Ctx& c, float x, float y, float w, const char* id, const char* l
                       col(t.own_bubble), 6);
     dl->AddRectFilled(ImVec2(in.x + 8, pb.y - 1 - 6 - 6), ImVec2(in.x + 22, pb.y - 1 - 6), col(t.accent), 3);
 
-    float tw = ui::text_width(name, label);
-    ui::text(dl, ImVec2(a.x + (w - tw) / 2, pb.y + 6), name, col(c.p.text), label);
+    float tw = ui_text_width(name, label);
+    ui_text(dl, ImVec2(a.x + (w - tw) / 2, pb.y + 6), name, col(c.p.text), label);
     return clicked;
 }
 
@@ -118,13 +114,13 @@ void themes(Ctx& c) {
 /* ---------------- Colors ---------------- */
 
 void color_row(Ctx& c, const char* label, int32_t& value, const ImVec4& theme_color) {
-    Font body{ fonts.regular, rem(1) };
-    Font link{ fonts.medium, rem(0.8f) };
-    const float link_w = ui::text_width(link, "Reset") + 12, link_h = link.line() + 8;
-    const float row_h = std::max({ body.line(), 30.0f, link_h }) + 12;
+    Font body = font(fonts.regular, rem(1));
+    Font link = font(fonts.medium, rem(0.8f));
+    const float link_w = ui_text_width(link, "Reset") + 12, link_h = font_line(link) + 8;
+    const float row_h = std::max({ font_line(body), 30.0f, link_h }) + 12;
     float mid = c.y + row_h / 2;
     ImDrawList* dl = c.dl();
-    ui::text(dl, c.at(0, mid - body.line() / 2), body, col(c.p.text), label);
+    ui_text(dl, c.at(0, mid - font_line(body) / 2), body, col(c.p.text), label);
 
     // input[type=color]: 44 x 30, 1px border, radius 8, the color inside.
     float sx = c.width - link_w - 10 - 44;
@@ -154,11 +150,11 @@ void color_row(Ctx& c, const char* label, int32_t& value, const ImVec4& theme_co
 
     // button.link "Reset", disabled while the theme's color is used.
     c.cursor(c.width - link_w, mid - link_h / 2);
-    ui::ButtonOpts o;
+    ButtonOpts o = ui_button_opts();
     o.px = link.px;
     o.pad = ImVec2(6, 4);
     o.disabled = value < 0;
-    if (ui::button("Reset", c.p, ui::Button::Link, o)) {
+    if (ui_button("Reset", c.p, UI_BUTTON_LINK, o)) {
         value = -1;
         c.changed = true;
     }
@@ -181,11 +177,11 @@ void colors(Ctx& c) {
 /* ---------------- Background ---------------- */
 
 float swatch_height() {
-    return 2 + 4 + 48 + 4 + Font{ fonts.medium, rem(0.72f) }.line() + 4 + 2;
+    return 2 + 4 + 48 + 4 + font_line(font(fonts.medium, rem(0.72f))) + 4 + 2;
 }
 
 bool swatch(Ctx& c, float x, float y, float w, const char* id, const char* label) {
-    Font f{ fonts.medium, rem(0.72f) };
+    Font f = font(fonts.medium, rem(0.72f));
     float h = swatch_height();
     c.cursor(x, y);
     ImGui::PushID(id);
@@ -203,17 +199,17 @@ bool swatch(Ctx& c, float x, float y, float w, const char* id, const char* label
     SETTINGS_SET(preview.wallpaper, id);
     if (!draw_wallpaper(dl, c.wr, sa, sb, preview, c.p, false, 6)) dl->AddRectFilled(sa, sb, col(c.p.panel_alt), 6);
     dl->AddRect(sa, sb, col(c.p.border), 6);
-    float tw = ui::text_width(f, label);
-    ui::text(dl, ImVec2(a.x + (w - tw) / 2, sb.y + 4), f, col(c.p.text), label);
+    float tw = ui_text_width(f, label);
+    ui_text(dl, ImVec2(a.x + (w - tw) / 2, sb.y + 4), f, col(c.p.text), label);
     return clicked;
 }
 
 void slider(Ctx& c, const char* label, float* value, float min, float max, float step, const char* fmt, float shown) {
-    Font body{ fonts.regular, rem(1) };
-    Font out{ fonts.regular, rem(0.8f) };
-    const float row_h = std::max(body.line(), 20.0f) + 12, mid = c.y + row_h / 2;
+    Font body = font(fonts.regular, rem(1));
+    Font out = font(fonts.regular, rem(0.8f));
+    const float row_h = std::max(font_line(body), 20.0f) + 12, mid = c.y + row_h / 2;
     ImDrawList* dl = c.dl();
-    ui::text(dl, c.at(0, mid - body.line() / 2), body, col(c.p.text), label);
+    ui_text(dl, c.at(0, mid - font_line(body) / 2), body, col(c.p.text), label);
 
     // grid: 60px | 1fr | 48px, gap 10
     float x0 = 70, x1 = c.width - 58, tw = x1 - x0;
@@ -243,8 +239,8 @@ void slider(Ctx& c, const char* label, float* value, float min, float max, float
 
     char buf[16];
     std::snprintf(buf, sizeof(buf), fmt, shown);
-    float ow = ui::text_width(out, buf);
-    ui::text(dl, c.at(c.width - ow, mid - out.line() / 2), out, col(c.p.muted), buf);
+    float ow = ui_text_width(out, buf);
+    ui_text(dl, c.at(c.width - ow, mid - font_line(out) / 2), out, col(c.p.muted), buf);
     c.y += row_h;
 }
 
@@ -269,22 +265,22 @@ void background(Ctx& c, SettingsUi& ui) {
 
     // .wallpaper-actions: margin 12px 0 4px
     c.y += 12;
-    ui::ButtonOpts up;
+    ButtonOpts up = ui_button_opts();
     up.px = rem(0.85f);
     up.pad = ImVec2(14, 8);
     up.disabled = ui.picking;
-    Font up_f{ fonts.semibold, up.px };
+    Font up_f = font(fonts.semibold, up.px);
     const char* up_label = ui.picking ? "Choosing…" : "Upload image…";
-    float up_h = up_f.line() + 16, up_w = ui::text_width(up_f, up_label) + 28;
+    float up_h = font_line(up_f) + 16, up_w = ui_text_width(up_f, up_label) + 28;
     c.cursor(0, c.y);
-    if (ui::button(up_label, c.p, ui::Button::Primary, up)) ui.pick_image = true;
+    if (ui_button(up_label, c.p, UI_BUTTON_PRIMARY, up)) ui.pick_image = true;
     if (wallpaper_has_custom(c.wr)) {
-        Font link{ fonts.medium, rem(0.8f) };
-        ui::ButtonOpts o;
+        Font link = font(fonts.medium, rem(0.8f));
+        ButtonOpts o = ui_button_opts();
         o.px = link.px;
         o.pad = ImVec2(6, 4);
-        c.cursor(up_w + 10, c.y + (up_h - (link.line() + 8)) / 2);
-        if (ui::button("Remove my image", c.p, ui::Button::Link, o)) {
+        c.cursor(up_w + 10, c.y + (up_h - (font_line(link) + 8)) / 2);
+        if (ui_button("Remove my image", c.p, UI_BUTTON_LINK, o)) {
             c.s.wallpaper_path[0] = '\0';
             if (!std::strcmp(c.s.wallpaper, "custom")) SETTINGS_SET(c.s.wallpaper, "none");
             c.changed = true;
@@ -296,26 +292,26 @@ void background(Ctx& c, SettingsUi& ui) {
     if (ui.no_dialog) {
         c.y += 6;
         c.cursor(0, c.y);
-        bool enter = ui::input("##path", "Image file path", ui.path, sizeof(ui.path), c.width - 80, c.p, false,
+        bool enter = ui_input("##path", "Image file path", ui.path, sizeof(ui.path), c.width - 80, c.p, false,
                                ImGuiInputTextFlags_EnterReturnsTrue);
-        c.cursor(c.width - 70, c.y + (ui::input_height() - (rem(1) * 1.45f + 20)) / 2);
-        ui::ButtonOpts o;
+        c.cursor(c.width - 70, c.y + (ui_input_height() - (rem(1) * 1.45f + 20)) / 2);
+        ButtonOpts o = ui_button_opts();
         o.width = 70;
-        if ((ui::button("Use", c.p, ui::Button::Primary, o) || enter) && ui.path[0]) {
+        if ((ui_button("Use", c.p, UI_BUTTON_PRIMARY, o) || enter) && ui.path[0]) {
             SETTINGS_SET(c.s.wallpaper_path, ui.path);
             SETTINGS_SET(c.s.wallpaper, "custom");
             ui.path[0] = '\0';
             c.changed = true;
         }
-        c.y += ui::input_height() + 4;
+        c.y += ui_input_height() + 4;
     }
 
     const std::string err = wallpaper_sync_custom(c.wr, &c.s);
     if (!err.empty()) {
-        Font ef{ fonts.regular, rem(0.9f) };
-        for (auto& l : ui::wrap(ef, err, c.width)) {
-            ui::text(c.dl(), c.at(0, c.y), ef, col(c.p.danger), l.text);
-            c.y += ef.line();
+        Font ef = font(fonts.regular, rem(0.9f));
+        for (auto& l : ui_wrap(ef, err, c.width)) {
+            ui_text(c.dl(), c.at(0, c.y), ef, col(c.p.danger), l.text);
+            c.y += font_line(ef);
         }
     }
 
@@ -329,14 +325,14 @@ void background(Ctx& c, SettingsUi& ui) {
 /* ---------------- Text & layout, notifications ---------------- */
 
 void setting_row(Ctx& c, const char* label, float control_w, float control_h, const std::function<void()>& control) {
-    Font body{ fonts.regular, rem(1) };
-    std::vector<ui::Line> lines = ui::wrap(body, label, c.width - control_w - 10);
-    float text_h = lines.size() * body.line();
+    Font body = font(fonts.regular, rem(1));
+    std::vector<UiLineView> lines = ui_wrap(body, label, c.width - control_w - 10);
+    float text_h = lines.size() * font_line(body);
     float row_h = std::max(text_h, control_h) + 12, mid = c.y + row_h / 2;
     float ty = mid - text_h / 2;
     for (auto& l : lines) {
-        ui::text(c.dl(), c.at(0, ty), body, col(c.p.text), l.text);
-        ty += body.line();
+        ui_text(c.dl(), c.at(0, ty), body, col(c.p.text), l.text);
+        ty += font_line(body);
     }
     c.cursor(c.width - control_w, mid - control_h / 2);
     control();
@@ -345,23 +341,23 @@ void setting_row(Ctx& c, const char* label, float control_w, float control_h, co
 
 void text_layout(Ctx& c) {
     section(c, "Text & layout");
-    Font seg{ fonts.semibold, rem(0.85f) };
-    float seg_h = seg.line() + 10 + 8;
+    Font seg = font(fonts.semibold, rem(0.85f));
+    float seg_h = font_line(seg) + 10 + 8;
     float seg_w = 8;
-    for (const char* l : { "S", "M", "L" }) seg_w += std::max(38.0f, ui::text_width(seg, l) + 20);
+    for (const char* l : { "S", "M", "L" }) seg_w += std::max(38.0f, ui_text_width(seg, l) + 20);
     setting_row(c, "Text size", seg_w, seg_h, [&] {
         static const char* const sizes[][2] = { { "small", "S" }, { "medium", "M" }, { "large", "L" } };
-        if (ui::segmented("size", c.s.font_size, sizeof(c.s.font_size), sizes, 3, c.p))
+        if (ui_segmented("size", c.s.font_size, sizeof(c.s.font_size), sizes, 3, c.p))
             c.changed = true;
     });
     setting_row(c, "Compact messages", 40, 22, [&] {
-        if (ui::toggle("compact", &c.s.compact, c.p)) c.changed = true;
+        if (ui_toggle("compact", &c.s.compact, c.p)) c.changed = true;
     });
     end_section(c);
 
     section(c, "Notifications");
     setting_row(c, "Notify me about private messages and mentions", 40, 22, [&] {
-        if (ui::toggle("notify", &c.s.notifications, c.p)) c.changed = true;
+        if (ui_toggle("notify", &c.s.notifications, c.p)) c.changed = true;
     });
     note(c, "The window title always shows how many messages you missed.");
     end_section(c);
@@ -372,18 +368,18 @@ void text_layout(Ctx& c) {
 void connection(Ctx& c, const std::string& fp) {
     if (fp.empty()) return;
     section(c, "Connection");
-    Font label{ fonts.regular, rem(1) };
-    ui::text(c.dl(), c.at(0, c.y), label, col(c.p.text), "Server fingerprint");
-    c.y += label.line() + 4;
+    Font label = font(fonts.regular, rem(1));
+    ui_text(c.dl(), c.at(0, c.y), label, col(c.p.text), "Server fingerprint");
+    c.y += font_line(label) + 4;
     // code.fingerprint: monospace .8rem, word-break: break-all
-    Font code{ fonts.mono, rem(0.8f) };
+    Font code = font(fonts.mono, rem(0.8f));
     std::string rest = fp;
     while (!rest.empty()) {
         size_t n = rest.size();
-        while (n > 1 && ui::text_width(code, std::string_view(rest).substr(0, n)) > c.width) n--;
-        ui::text(c.dl(), c.at(0, c.y), code, col(c.p.muted), std::string_view(rest).substr(0, n));
+        while (n > 1 && ui_text_width(code, std::string_view(rest).substr(0, n)) > c.width) n--;
+        ui_text(c.dl(), c.at(0, c.y), code, col(c.p.muted), std::string_view(rest).substr(0, n));
         rest.erase(0, n);
-        c.y += code.line();
+        c.y += font_line(code);
     }
     note(c, "Remembered the first time you connected. If it ever changes, TCP Chat warns you and does not "
             "connect.");
@@ -428,10 +424,10 @@ bool draw_settings_panel(SettingsUi& ui, Settings& s, const Palette& p, Wallpape
     dl->AddLine(ImVec2(wp.x + 0.5f, wp.y), ImVec2(wp.x + 0.5f, wp.y + vp->WorkSize.y), col(p.border)); // border-left
 
     // header: h2 "Appearance" and a close button, margin-bottom 8px
-    Font h2{ fonts.bold, rem(1.15f) };
-    ui::text(dl, c.at(0, c.y + (38 - h2.line()) / 2), h2, col(p.text), "Appearance");
+    Font h2 = font(fonts.bold, rem(1.15f));
+    ui_text(dl, c.at(0, c.y + (38 - font_line(h2)) / 2), h2, col(p.text), "Appearance");
     c.cursor(c.width - 38, c.y);
-    bool close = ui::icon_button("close", "×", p, false, rem(1.15f));
+    bool close = ui_icon_button("close", "×", p, false, rem(1.15f));
     c.y += 38 + 8;
 
     themes(c);

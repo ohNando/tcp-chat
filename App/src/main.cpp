@@ -14,7 +14,7 @@
 #include "imgui_impl_opengl3.h"
 
 #include "app.h"
-#include "ui.h"
+#include "ui_compat.h"
 
 static void glfw_error(int code, const char* desc) {
     std::fprintf(stderr, "GLFW error %d: %s\n", code, desc);
@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
     // Screenshots compare pixel by pixel: a steady caret, not a blinking one.
     if (screenshot) ImGui::GetIO().ConfigInputTextCursorBlink = false;
     ImGui::StyleColorsDark();
-    ui::load_fonts();
+    ui_load_fonts();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 

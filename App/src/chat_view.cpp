@@ -9,12 +9,8 @@
 
 #include "format.h"
 #include "imgui_internal.h" // IM_PI
-#include "ui.h"
+#include "ui_compat.h"
 
-using ui::Font;
-using ui::col;
-using ui::fonts;
-using ui::rem;
 
 static constexpr uint64_t GROUP_GAP_MS = 5 * 60 * 1000; // groupMessages.js
 
@@ -93,21 +89,21 @@ void advance(float h) {
 // .day-separator / .system-line: a centered pill.
 void pill(Ctx& c, const std::string& text, const ImVec4& fg, bool day) {
     const float margin_top = day ? 10 : 4, margin_bottom = day ? 6 : 4;
-    Font f{ day ? fonts.semibold : fonts.regular, rem(0.78f) };
+    Font f = font(day ? fonts.semibold : fonts.regular, rem(0.78f));
     float max_w = c.width - 24;
-    std::vector<ui::Line> lines = ui::wrap(f, text, max_w);
+    std::vector<UiLineView> lines = ui_wrap(f, text, max_w);
     float tw = 0;
     for (auto& l : lines) tw = std::max(tw, l.width);
-    float w = tw + 24, h = lines.size() * f.line() + 6;
+    float w = tw + 24, h = lines.size() * font_line(f) + 6;
 
     float top = ImGui::GetCursorScreenPos().y + margin_top;
     ImVec2 a(std::round(c.x + (c.width - w) / 2), top), b(a.x + w, top + h);
-    ui::shadow(c.dl, a, b, h / 2, 1, 2, 0.12f);
+    ui_shadow(c.dl, a, b, h / 2, 1, 2, 0.12f);
     c.dl->AddRectFilled(a, b, col(c.p.panel), h / 2);
     float y = top + 3;
     for (auto& l : lines) {
-        ui::text(c.dl, ImVec2(a.x + 12 + (tw - l.width) / 2, y), f, col(fg), l.text);
-        y += f.line();
+        ui_text(c.dl, ImVec2(a.x + 12 + (tw - l.width) / 2, y), f, col(fg), l.text);
+        y += font_line(f);
     }
     advance(margin_top + h + margin_bottom);
 }
@@ -150,8 +146,8 @@ std::vector<Span> parse_spans(const std::string& text) {
 const float CODE_PAD = 5; // code { padding: 1px 5px }
 
 Font span_font(const Span& s) {
-    if (s.code) return Font{ fonts.mono, rem(1) * 0.88f };
-    return Font{ s.bold ? fonts.bold : s.italic ? fonts.italic : fonts.regular, rem(1) };
+    if (s.code) return font(fonts.mono, rem(1) * 0.88f);
+    return font(s.bold ? fonts.bold : s.italic ? fonts.italic : fonts.regular, rem(1));
 }
 
 size_t utf8_len(unsigned char c) {
@@ -167,8 +163,8 @@ std::vector<RichLine> layout(const std::vector<Span>& spans, float max_w) {
         Font f = span_font(spans[k]);
         std::string vis = tok;
         while (!vis.empty() && (vis.back() == ' ' || vis.back() == '\t')) vis.pop_back();
-        float vw = ui::text_width(f, vis) + pad_l + pad_r;
-        float fw = ui::text_width(f, tok) + pad_l + pad_r;
+        float vw = ui_text_width(f, vis) + pad_l + pad_r;
+        float fw = ui_text_width(f, tok) + pad_l + pad_r;
         if (max_w > 0 && x > 0 && x + vw > max_w) {
             lines.emplace_back();
             x = 0;
@@ -178,11 +174,11 @@ std::vector<RichLine> layout(const std::vector<Span>& spans, float max_w) {
             size_t n = 0;
             while (n < vis.size()) {
                 size_t len = utf8_len(static_cast<unsigned char>(vis[n]));
-                if (n > 0 && ui::text_width(f, std::string_view(vis).substr(0, n + len)) + pad_l > max_w) break;
+                if (n > 0 && ui_text_width(f, std::string_view(vis).substr(0, n + len)) + pad_l > max_w) break;
                 n += len;
             }
             std::string head = vis.substr(0, n);
-            float hw = ui::text_width(f, head) + pad_l;
+            float hw = ui_text_width(f, head) + pad_l;
             lines.back().pieces.push_back({ k, head, x, hw, pad_l });
             lines.back().width = std::max(lines.back().width, x + hw);
             lines.emplace_back();
@@ -190,8 +186,8 @@ std::vector<RichLine> layout(const std::vector<Span>& spans, float max_w) {
             pad_l = 0;
             tok = tok.substr(n);
             vis = vis.substr(n);
-            vw = ui::text_width(f, vis) + pad_r;
-            fw = ui::text_width(f, tok) + pad_r;
+            vw = ui_text_width(f, vis) + pad_r;
+            fw = ui_text_width(f, tok) + pad_r;
         }
         lines.back().pieces.push_back({ k, tok, x, vw, pad_l });
         lines.back().width = std::max(lines.back().width, x + vw);
@@ -246,11 +242,11 @@ void draw_rich(Ctx& c, const std::vector<Span>& spans, const std::vector<RichLin
                 float cy = y + (line_h - h) / 2;
                 c.dl->AddRectFilled(ImVec2(x, cy), ImVec2(x + pc.w, cy + h), IM_COL32(127, 127, 127, 46), 5);
             }
-            ui::text(c.dl, ImVec2(x + pc.pad_l, y), f, color, pc.text);
+            ui_text(c.dl, ImVec2(x + pc.pad_l, y), f, color, pc.text);
             if (!s.href.empty()) {
                 // text-decoration: underline; text-underline-offset: 2px
-                float tw = ui::text_width(f, vis);
-                float size = f.px * ui::EM;
+                float tw = ui_text_width(f, vis);
+                float size = f.px * UI_EM;
                 float base = y + (line_h - size) / 2 + size * 0.785f;
                 c.dl->AddLine(ImVec2(x, base + 2), ImVec2(x + tw, base + 2), color, 1.0f);
                 c.links.push_back({ ImVec2(x, y), ImVec2(x + tw, y + line_h), s.href });
@@ -262,14 +258,14 @@ void draw_rich(Ctx& c, const std::vector<Span>& spans, const std::vector<RichLin
 
 // Text shortened with "…" to fit `width`.
 std::string ellipsize(const Font& f, const std::string& text, float width) {
-    if (ui::text_width(f, text) <= width) return text;
+    if (ui_text_width(f, text) <= width) return text;
     std::string out = text;
     while (!out.empty()) {
         size_t n = out.size() - 1;
         while (n > 0 && (static_cast<unsigned char>(out[n]) & 0xC0) == 0x80) n--; // whole characters
         out.resize(n);
         while (!out.empty() && out.back() == ' ') out.pop_back();
-        if (ui::text_width(f, out + "…") <= width) break;
+        if (ui_text_width(f, out + "…") <= width) break;
     }
     return out + "…";
 }
@@ -291,15 +287,15 @@ std::string one_line(const std::string& s) {
 
 // .bubble-quote: margin 2px 0 4px, padding 3px 8px, a 3px left border.
 const float QUOTE_EXTRA = 3 + 8 + 8;
-Font quote_name_font() { return Font{ fonts.bold, rem(0.82f), 1.35f }; }
-Font quote_text_font() { return Font{ fonts.regular, rem(0.82f), 1.35f }; }
+Font quote_name_font() { return font_lh(fonts.bold, rem(0.82f), 1.35f); }
+Font quote_text_font() { return font_lh(fonts.regular, rem(0.82f), 1.35f); }
 
 // The quote's text lines at a content width: at most two, the second one
 // ending in "…" when cut (-webkit-line-clamp: 2).
 std::vector<std::string> quote_lines(const std::string& text, float width) {
     Font f = quote_text_font();
     const std::string flat = one_line(text); // the lines below point into it
-    std::vector<ui::Line> wrapped = ui::wrap(f, flat, width);
+    std::vector<UiLineView> wrapped = ui_wrap(f, flat, width);
     std::vector<std::string> out;
     for (size_t i = 0; i < wrapped.size() && i < 2; i++) out.emplace_back(wrapped[i].text);
     if (wrapped.size() > 2) {
@@ -313,10 +309,10 @@ std::vector<std::string> quote_lines(const std::string& text, float width) {
 }
 
 // .reaction chips: 0.8rem, weight 500, padding 1px 8px, 1px border.
-Font chip_font() { return Font{ fonts.medium, rem(0.8f), 1.6f }; }
-float chip_height() { return chip_font().line() + 2 + 2; }
+Font chip_font() { return font_lh(fonts.medium, rem(0.8f), 1.6f); }
+float chip_height() { return font_line(chip_font()) + 2 + 2; }
 std::string chip_label(const Reaction& r) { return std::string(r.emoji) + " " + std::to_string(r.count); }
-float chip_width(const Reaction& r) { return ui::text_width(chip_font(), chip_label(r)) + 16 + 2; }
+float chip_width(const Reaction& r) { return ui_text_width(chip_font(), chip_label(r)) + 16 + 2; }
 
 struct ChipRow {
     std::vector<size_t> chips;
@@ -365,9 +361,9 @@ bool action_button(Ctx& c, const char* id, ImVec2 at, const char* glyph, float a
     if (std::strcmp(glyph, "↩") == 0) {
         reply_arrow(c.dl, center, fg);
     } else {
-        Font f{ fonts.regular, rem(0.95f), 1.0f };
-        float w = ui::text_width(f, glyph);
-        ui::text(c.dl, ImVec2(center.x - w / 2, center.y - f.line() / 2), f, fg, glyph);
+        Font f = font_lh(fonts.regular, rem(0.95f), 1.0f);
+        float w = ui_text_width(f, glyph);
+        ui_text(c.dl, ImVec2(center.x - w / 2, center.y - font_line(f) / 2), f, fg, glyph);
     }
     return clicked;
 }
@@ -381,16 +377,16 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     const float avatar = 34, gap = 8, actions_w = 28 + 2 + 28;
     const float px = c.pad_x(), py = c.pad_y();
 
-    Font body{ fonts.regular, rem(1) };
-    Font name_f{ fonts.bold, rem(0.82f) };
-    Font dm_f{ fonts.bold, rem(0.75f) };
-    Font time_f{ fonts.regular, rem(0.68f), 1.0f };
+    Font body = font(fonts.regular, rem(1));
+    Font name_f = font(fonts.bold, rem(0.82f));
+    Font dm_f = font(fonts.bold, rem(0.75f));
+    Font time_f = font_lh(fonts.regular, rem(0.68f), 1.0f);
 
     std::string label;
     if (dm) label = std::string("🔒 Private ") + (own ? "to " : "from ") + (own ? l.to : l.name);
     bool show_name = first && !own && !dm;
     std::string time = clock_text(l.timestamp);
-    float time_w = ui::text_width(time_f, time);
+    float time_w = ui_text_width(time_f, time);
     const float time_gap = 10; // margin-left of the floated time
 
     // .msg-col: max-width min(70%, 560px) of the row; the avatar column and
@@ -412,11 +408,11 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     float content = 0;
     for (auto& ln : one) content = std::max(content, ln.width);
     content = std::max(content, one.back().width + time_gap + time_w);
-    if (show_name) content = std::max(content, ui::text_width(name_f, l.name));
-    if (dm) content = std::max(content, ui::text_width(dm_f, label));
+    if (show_name) content = std::max(content, ui_text_width(name_f, l.name));
+    if (dm) content = std::max(content, ui_text_width(dm_f, label));
     if (quoted) // the quote is width: 100%, so its one-line width counts
-        content = std::max(content, QUOTE_EXTRA + std::max(ui::text_width(quote_name_font(), quote_name),
-                                                            ui::text_width(quote_text_font(), one_line(l.reply_text))));
+        content = std::max(content, QUOTE_EXTRA + std::max(ui_text_width(quote_name_font(), quote_name),
+                                                            ui_text_width(quote_text_font(), one_line(l.reply_text))));
     float inner_w = std::min(content, max_inner);
     std::vector<RichLine> lines = content <= max_inner ? one : layout(spans, inner_w);
 
@@ -425,14 +421,14 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     if (quoted) {
         // +0.5: the box is exactly as wide as the text; rounding must not wrap it.
         qlines = quote_lines(l.reply_text, inner_w - QUOTE_EXTRA + 0.5f);
-        quote_h = 2 + 3 + quote_name_font().line() + qlines.size() * quote_text_font().line() + 3 + 4;
+        quote_h = 2 + 3 + font_line(quote_name_font()) + qlines.size() * font_line(quote_text_font()) + 3 + 4;
     }
 
     // The time floats right on the last line when it fits, else below it.
     bool time_inline = lines.back().width + time_gap + time_w <= inner_w + 0.5f;
-    float label_h = show_name ? name_f.line() + 1 : dm ? dm_f.line() + 2 : 0;
-    float text_h = lines.size() * body.line();
-    float float_bottom = (time_inline ? text_h - body.line() : text_h) + 6 + time_f.px - 4;
+    float label_h = show_name ? font_line(name_f) + 1 : dm ? font_line(dm_f) + 2 : 0;
+    float text_h = lines.size() * font_line(body);
+    float float_bottom = (time_inline ? text_h - font_line(body) : text_h) + 6 + time_f.px - 4;
     float inner_h = label_h + quote_h + std::max(text_h, float_bottom);
     float bw = inner_w + 2 * px, bh = inner_h + 2 * py;
 
@@ -471,8 +467,8 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     if (first && own) tr = 4;
 
     // box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.15)
-    ui::shadow(c.dl, a, b, r, 1, 1.5f, 0.15f * alpha);
-    ui::rounded_rect(c.dl, a, b, col(fill, alpha), tl, tr, r, r);
+    ui_shadow(c.dl, a, b, r, 1, 1.5f, 0.15f * alpha);
+    ui_rounded_rect(c.dl, a, b, col(fill, alpha), tl, tr, r, r);
     if (tail) {
         if (own)
             c.dl->AddTriangleFilled(ImVec2(b.x - 4, a.y), ImVec2(b.x + 6, a.y), ImVec2(b.x - 4, a.y + 12),
@@ -500,10 +496,10 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     ImGui::PushID(static_cast<int>(l.id ^ (l.id >> 32)));
     float tx = a.x + px, ty = a.y + py;
     if (show_name) {
-        ui::text(c.dl, ImVec2(tx, ty), name_f, ui::name_color(l.name, alpha), l.name);
+        ui_text(c.dl, ImVec2(tx, ty), name_f, ui_name_color(l.name, alpha), l.name);
         ty += label_h;
     } else if (dm) {
-        ui::text(c.dl, ImVec2(tx, ty), dm_f, col(fg, 0.9f * alpha), label);
+        ui_text(c.dl, ImVec2(tx, ty), dm_f, col(fg, 0.9f * alpha), label);
         ty += label_h;
     }
     if (quoted) {
@@ -512,23 +508,23 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
         bool clicked = ImGui::InvisibleButton("##quote", ImVec2(qb.x - qa.x, qb.y - qa.y)) && c.in.interactive;
         bool hovered = ImGui::IsItemHovered() && c.in.interactive;
         if (clicked) c.ev.show_id = l.reply_to;
-        ImU32 accent = own ? col(fg, alpha) : ui::name_color(quote_name, alpha);
+        ImU32 accent = own ? col(fg, alpha) : ui_name_color(quote_name, alpha);
         c.dl->AddRectFilled(qa, qb, IM_COL32(0, 0, 0, static_cast<int>(255 * (hovered ? 0.18f : 0.12f) * alpha)), 4);
         c.dl->AddRectFilled(qa, ImVec2(qa.x + 3, qb.y), accent, 4, ImDrawFlags_RoundCornersLeft);
         float qx = qa.x + 3 + 8, qy = qa.y + 3;
-        ui::text(c.dl, ImVec2(qx, qy), quote_name_font(), accent, quote_name);
-        qy += quote_name_font().line();
+        ui_text(c.dl, ImVec2(qx, qy), quote_name_font(), accent, quote_name);
+        qy += font_line(quote_name_font());
         for (const std::string& ql : qlines) {
-            ui::text(c.dl, ImVec2(qx, qy), quote_text_font(), col(fg, 0.85f * alpha), ql);
-            qy += quote_text_font().line();
+            ui_text(c.dl, ImVec2(qx, qy), quote_text_font(), col(fg, 0.85f * alpha), ql);
+            qy += font_line(quote_text_font());
         }
         ty += quote_h;
     }
-    draw_rich(c, spans, lines, ImVec2(tx, ty), col(fg, alpha), body.line());
-    ty += lines.size() * body.line();
+    draw_rich(c, spans, lines, ImVec2(tx, ty), col(fg, alpha), font_line(body));
+    ty += lines.size() * font_line(body);
     // .bubble-time: float right, margin-top 6px, line-height 1, opacity .7
-    float time_top = (time_inline ? ty - body.line() : ty) + 6;
-    ui::text(c.dl, ImVec2(a.x + px + inner_w - time_w, time_top), time_f, col(fg, 0.7f * alpha), time);
+    float time_top = (time_inline ? ty - font_line(body) : ty) + 6;
+    ui_text(c.dl, ImVec2(a.x + px + inner_w - time_w, time_top), time_f, col(fg, 0.7f * alpha), time);
 
     // Reaction chips: ours are outlined in the accent color; a click toggles.
     if (!rows.empty()) {
@@ -563,14 +559,14 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
                 ImVec4 bg = (mine || hovered) ? c.p.accent_soft : c.p.panel;
                 c.dl->AddRectFilled(ca, cb, col(bg, alpha), h / 2);
                 c.dl->AddRect(ca, cb, col(mine ? c.p.accent : c.p.border, alpha), h / 2);
-                ui::text(c.dl, ImVec2(x + 9, y + 1), cf, col(c.p.text, alpha), chip_label(rc));
+                ui_text(c.dl, ImVec2(x + 9, y + 1), cf, col(c.p.text, alpha), chip_label(rc));
                 x += w + 4;
             }
             y += chip_height() + 4;
         }
     }
 
-    if (first && !own) ui::avatar(c.dl, ImVec2(c.x, a.y), avatar, l.name, alpha);
+    if (first && !own) ui_avatar(c.dl, ImVec2(c.x, a.y), avatar, l.name, alpha);
 
     // ↩ and 😊 beside the column while the pointer is over the row (or its
     // reaction menu is open), vertically centered on the row.
@@ -607,22 +603,22 @@ bool history_top(Ctx& c, HistoryTop top) {
     bool clicked = false;
     float h;
     if (top == HistoryTop::Beginning) {
-        Font f{ fonts.regular, rem(0.78f) };
+        Font f = font(fonts.regular, rem(0.78f));
         const char* t = "This is the beginning of the chat";
-        float w = ui::text_width(f, t);
-        h = f.line() + 6;
-        ui::text(c.dl, ImVec2(std::round(c.x + (c.width - w) / 2), cur.y + 3), f, col(c.p.muted), t);
+        float w = ui_text_width(f, t);
+        h = font_line(f) + 6;
+        ui_text(c.dl, ImVec2(std::round(c.x + (c.width - w) / 2), cur.y + 3), f, col(c.p.muted), t);
     } else {
-        Font f{ fonts.medium, rem(0.8f) };
+        Font f = font(fonts.medium, rem(0.8f));
         const char* t = top == HistoryTop::Loading ? "Loading…" : "Load earlier messages";
-        float w = ui::text_width(f, t) + 20;
-        h = f.line() + 8;
+        float w = ui_text_width(f, t) + 20;
+        h = font_line(f) + 8;
         ImVec2 a(std::round(c.x + (c.width - w) / 2), cur.y), b(a.x + w, a.y + h);
         ImGui::SetCursorScreenPos(a);
         clicked = ImGui::InvisibleButton("##older", ImVec2(w, h)) && top == HistoryTop::Load;
-        ui::shadow(c.dl, a, b, h / 2, 1, 2, 0.12f);
+        ui_shadow(c.dl, a, b, h / 2, 1, 2, 0.12f);
         c.dl->AddRectFilled(a, b, col(c.p.panel), h / 2);
-        ui::text(c.dl, ImVec2(a.x + 10, a.y + 4), f, col(top == HistoryTop::Load ? c.p.accent : c.p.muted), t);
+        ui_text(c.dl, ImVec2(a.x + 10, a.y + 4), f, col(top == HistoryTop::Load ? c.p.accent : c.p.muted), t);
         ImGui::SetCursorScreenPos(cur);
     }
     advance(h + 6);
