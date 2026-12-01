@@ -17,6 +17,9 @@ change between minor versions). Planned work is in
 ### Fixed
 
 - Desktop: background textures are freed before the OpenGL context closes.
+- Desktop: inline code with spaces is one box, as on the web.
+- The reaction menu and emoji picker open below a message near the top of
+  the list instead of going off screen (web and desktop).
 
 ## [0.5.0] - 2026-12-01
 
