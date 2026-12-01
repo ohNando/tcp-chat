@@ -202,6 +202,8 @@ int main(int argc, char** argv) {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr; // no imgui.ini next to the binary
+    // Screenshots compare pixel by pixel: a steady caret, not a blinking one.
+    if (screenshot) ImGui::GetIO().ConfigInputTextCursorBlink = false;
     ImGui::StyleColorsDark();
     ui::load_fonts();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
