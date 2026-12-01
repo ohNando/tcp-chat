@@ -315,7 +315,7 @@ std::vector<std::string> quote_lines(const std::string& text, float width) {
 // .reaction chips: 0.8rem, weight 500, padding 1px 8px, 1px border.
 Font chip_font() { return Font{ fonts.medium, rem(0.8f), 1.6f }; }
 float chip_height() { return chip_font().line() + 2 + 2; }
-std::string chip_label(const Reaction& r) { return r.emoji + " " + std::to_string(r.count); }
+std::string chip_label(const Reaction& r) { return std::string(r.emoji) + " " + std::to_string(r.count); }
 float chip_width(const Reaction& r) { return ui::text_width(chip_font(), chip_label(r)) + 16 + 2; }
 
 struct ChipRow {
@@ -323,9 +323,9 @@ struct ChipRow {
     float width = 0;
 };
 // Chips flow in rows no wider than max_w (flex-wrap, gap 4px).
-std::vector<ChipRow> chip_rows(const std::vector<Reaction>& list, float max_w) {
+std::vector<ChipRow> chip_rows(const Reaction* list, int count, float max_w) {
     std::vector<ChipRow> rows(1);
-    for (size_t i = 0; i < list.size(); i++) {
+    for (int i = 0; i < count; i++) {
         float w = chip_width(list[i]);
         ChipRow& r = rows.back();
         if (!r.chips.empty() && r.width + 4 + w > max_w) rows.emplace_back();
@@ -374,7 +374,7 @@ bool action_button(Ctx& c, const char* id, ImVec2 at, const char* glyph, float a
 
 void bubble(Ctx& c, const ChatLine& l, bool first) {
     const float alpha = l.history ? 0.6f : 1.0f; // .msg-row.history
-    const bool dm = l.kind == ChatLine::Dm;
+    const bool dm = l.kind == LINE_DM;
     const bool own = l.own;
     // Replies and reactions need a stored room message.
     const bool actionable = !dm && l.id > 0;
@@ -387,7 +387,7 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     Font time_f{ fonts.regular, rem(0.68f), 1.0f };
 
     std::string label;
-    if (dm) label = std::string("🔒 Private ") + (own ? "to " + l.to : "from " + l.name);
+    if (dm) label = std::string("🔒 Private ") + (own ? "to " : "from ") + (own ? l.to : l.name);
     bool show_name = first && !own && !dm;
     std::string time = clock_text(l.timestamp);
     float time_w = ui::text_width(time_f, time);
@@ -407,7 +407,7 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
         spans.push_back(blank);
     }
     const bool quoted = l.reply_to != 0;
-    const std::string quote_name = l.reply_name.empty() ? "Deleted message" : l.reply_name;
+    const std::string quote_name = l.reply_name[0] ? l.reply_name : "Deleted message";
     std::vector<RichLine> one = layout(spans, 0);
     float content = 0;
     for (auto& ln : one) content = std::max(content, ln.width);
@@ -437,13 +437,13 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
     float bw = inner_w + 2 * px, bh = inner_h + 2 * py;
 
     // Reactions under the bubble, in the same column.
-    static const std::vector<Reaction> none;
-    auto rit = actionable ? c.in.reactions.find(l.id) : c.in.reactions.end();
-    const std::vector<Reaction>& reacts = rit == c.in.reactions.end() ? none : rit->second;
+    const Reactions* found = actionable ? chat_client_reactions(c.in.client, l.id) : nullptr;
+    const Reaction* reacts = found ? found->list : nullptr;
+    const int react_count = found ? found->count : 0;
     std::vector<ChipRow> rows;
     float chips_w = 0, chips_h = 0;
-    if (!reacts.empty()) {
-        rows = chip_rows(reacts, max_outer);
+    if (react_count) {
+        rows = chip_rows(reacts, react_count, max_outer);
         for (auto& r : rows) chips_w = std::max(chips_w, r.width);
         chips_h = 3 + rows.size() * chip_height() + (rows.size() - 1) * 4;
     }
@@ -539,18 +539,19 @@ void bubble(Ctx& c, const ChatLine& l, bool first) {
             float x = own ? c.x + c.width - chips_w : col_x;
             for (size_t i : row.chips) {
                 const Reaction& rc = reacts[i];
-                bool mine = std::find(rc.names.begin(), rc.names.end(), c.in.me) != rc.names.end();
+                bool mine = false;
+                for (int k = 0; k < rc.shown; k++) mine |= !std::strcmp(rc.names[k], c.in.me);
                 float w = chip_width(rc), h = chip_height();
                 ImVec2 ca(x, y), cb(x + w, y + h);
                 ImGui::SetCursorScreenPos(ca);
-                ImGui::PushID(rc.emoji.c_str());
+                ImGui::PushID(rc.emoji);
                 bool clicked = ImGui::InvisibleButton("##chip", ImVec2(w, h)) && c.in.interactive;
                 bool hovered = ImGui::IsItemHovered() && c.in.interactive;
                 ImGui::PopID();
                 if (hovered) {
                     std::string who;
-                    for (auto& n : rc.names) who += (who.empty() ? "" : ", ") + n;
-                    int more = rc.count - static_cast<int>(rc.names.size());
+                    for (int k = 0; k < rc.shown; k++) who += std::string(who.empty() ? "" : ", ") + rc.names[k];
+                    int more = rc.count - rc.shown;
                     if (more > 0) who += " and " + std::to_string(more) + " more";
                     ImGui::SetTooltip("%s", who.c_str());
                 }
@@ -629,7 +630,7 @@ bool history_top(Ctx& c, HistoryTop top) {
 }
 
 bool same_lane(const ChatLine& a, const ChatLine& b) {
-    return a.kind == b.kind && a.name == b.name && (a.kind != ChatLine::Dm || a.to == b.to) &&
+    return a.kind == b.kind && !std::strcmp(a.name, b.name) && (a.kind != LINE_DM || !std::strcmp(a.to, b.to)) &&
            a.history == b.history && b.timestamp - a.timestamp <= GROUP_GAP_MS;
 }
 
@@ -638,13 +639,13 @@ bool same_lane(const ChatLine& a, const ChatLine& b) {
 ChatViewEvents draw_chat_view(const ChatViewInput& in, const Palette& p, bool compact, bool narrow) {
     ImVec2 start = ImGui::GetCursorScreenPos();
     Ctx c{ ImGui::GetWindowDrawList(), p, start.x, ImGui::GetContentRegionAvail().x, compact, narrow, in, {}, {} };
-    const std::vector<ChatLine>& lines = in.lines;
 
     advance(12); // .messages-box padding-top
     c.ev.load_older = history_top(c, in.top);
     int last_day = -1;
     const ChatLine* prev = nullptr; // previous bubble, if the previous item was one
-    for (const ChatLine& l : lines) {
+    for (int i = 0; i < in.client->line_count; i++) {
+        const ChatLine& l = in.client->lines[i];
         int day = day_number(l.timestamp);
         if (day != last_day) {
             pill(c, day_label(l.timestamp), p.muted, true);
@@ -652,16 +653,16 @@ ChatViewEvents draw_chat_view(const ChatViewInput& in, const Palette& p, bool co
             prev = nullptr;
         }
         switch (l.kind) {
-            case ChatLine::System:
+            case LINE_SYSTEM:
                 pill(c, l.text, p.muted, false);
                 prev = nullptr;
                 break;
-            case ChatLine::Error:
+            case LINE_ERROR:
                 pill(c, l.text, p.danger, false);
                 prev = nullptr;
                 break;
-            case ChatLine::Chat:
-            case ChatLine::Dm: {
+            case LINE_CHAT:
+            case LINE_DM: {
                 bool first = !(prev && same_lane(*prev, l));
                 bubble(c, l, first);
                 prev = &l;

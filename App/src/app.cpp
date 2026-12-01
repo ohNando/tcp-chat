@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 
 #include "chat_view.h"
+#include "core.h" // name_valid
 #include "imgui.h"
 #include "ui.h"
 
@@ -29,6 +30,7 @@ static double now_s() {
 /* ------------------------------------------------------------------ */
 
 App::App(const AutoRun& autorun) : autorun_(autorun) {
+    chat_client_init(&client_, nullptr);
     settings_defaults(&settings_);
     settings_path(settings_path_, sizeof(settings_path_));
     settings_load(&settings_, settings_path_);
@@ -73,28 +75,40 @@ static std::string lower_ascii(std::string s) {
 // Same rule as isNotable() in the web client: DMs and mentions of our name.
 static bool is_notable(const ChatLine& l, const std::string& me) {
     if (l.own || l.history) return false;
-    if (l.kind == ChatLine::Dm) return true;
-    return l.kind == ChatLine::Chat && !me.empty() && lower_ascii(l.text).find(lower_ascii(me)) != std::string::npos;
+    if (l.kind == LINE_DM) return true;
+    return l.kind == LINE_CHAT && !me.empty() && lower_ascii(l.text).find(lower_ascii(me)) != std::string::npos;
+}
+
+App::~App() {
+    chat_client_free(&client_);
+}
+
+std::string App::safety(const char* name) const {
+    char out[DM_SAFETY_STR_LEN];
+    chat_client_safety_with(&client_, name, out);
+    return out;
 }
 
 void App::countUnread() {
-    uint64_t v = client_.linesVersion();
+    uint64_t v = client_.lines_version;
     if (focused_) unread_ = 0;
     if (v == unread_version_) return;
     // Each new line bumps the version by one, so the last (v - seen) lines
     // are new (old lines may have been trimmed from the front meanwhile).
-    const std::vector<ChatLine>& lines = client_.lines();
-    size_t fresh = std::min<uint64_t>(v - unread_version_, lines.size());
+    const ChatLine* lines = client_.lines;
+    const int count = client_.line_count;
+    int fresh = static_cast<int>(std::min<uint64_t>(v - unread_version_, static_cast<uint64_t>(count)));
     unread_version_ = v;
     if (focused_) return;
-    for (size_t i = lines.size() - fresh; i < lines.size(); i++) {
+    for (int i = count - fresh; i < count; i++) {
         const ChatLine& l = lines[i];
-        if ((l.kind != ChatLine::Chat && l.kind != ChatLine::Dm) || l.own || l.history) continue;
+        if ((l.kind != LINE_CHAT && l.kind != LINE_DM) || l.own || l.history) continue;
         unread_++;
-        if (!is_notable(l, client_.name())) continue;
+        if (!is_notable(l, client_.name)) continue;
         attention_ = true;
+        std::string name = l.name;
         if (settings_.notifications)
-            notify(l.kind == ChatLine::Dm ? "🔒 " + l.name + " (private)" : l.name + " mentioned you", l.text);
+            notify(l.kind == LINE_DM ? "🔒 " + name + " (private)" : name + " mentioned you", l.text);
     }
 }
 
@@ -157,11 +171,11 @@ void App::startConnect() {
         saveSettings();
     }
     tried_ = true;
-    client_.connect(host_, port, name_);
+    chat_client_connect(&client_, host_, port, name_);
 }
 
 void App::leave() {
-    client_.quit();
+    chat_client_quit(&client_);
     joined_ = false;
     reconnect_at_ = 0;
     reconnect_attempt_ = 0;
@@ -174,17 +188,17 @@ void App::poll() {
         saveSettings();
         look_dirty_ = false;
     }
-    client_.poll();
+    chat_client_poll(&client_);
 
-    if (client_.state() == ConnState::Chatting) {
+    if (client_.state == CONN_CHATTING) {
         joined_ = true;
         reconnect_attempt_ = 0;
         reconnect_at_ = 0;
     }
 
     // Lost the connection while in the room: retry 1s, 2s, 4s ... 15s.
-    bool blocked = client_.trustPending() || client_.identityChanged();
-    if (joined_ && client_.state() == ConnState::Disconnected && !blocked) {
+    bool blocked = client_.trust_pending || client_.identity_changed;
+    if (joined_ && client_.state == CONN_DISCONNECTED && !blocked) {
         if (reconnect_at_ == 0) {
             double delay = std::min(15.0, std::pow(2.0, reconnect_attempt_));
             reconnect_at_ = now_s() + delay;
@@ -199,12 +213,12 @@ void App::poll() {
 
     // Trust on first use, like the web client: a new server is remembered
     // silently (its fingerprint is in Settings); a changed key is refused.
-    if (client_.trustPending()) client_.acceptPendingKey();
-    if (!said_ && !autorun_.say.empty() && client_.state() == ConnState::Chatting) {
-        client_.sendText(autorun_.say);
+    if (client_.trust_pending) chat_client_accept_pending_key(&client_);
+    if (!said_ && !autorun_.say.empty() && client_.state == CONN_CHATTING) {
+        chat_client_send_text(&client_, autorun_.say.c_str(), 0);
         said_ = true;
     }
-    if (!autorun_.dm.empty() && client_.canDm(autorun_.dm)) {
+    if (!autorun_.dm.empty() && chat_client_can_dm(&client_, autorun_.dm.c_str())) {
         dm_target_ = autorun_.dm;
         autorun_.dm.clear();
     }
@@ -212,19 +226,19 @@ void App::poll() {
 
 // STATUS_TEXT in App.jsx.
 std::string App::statusText() const {
-    switch (client_.state()) {
-        case ConnState::Connecting:
-        case ConnState::Handshaking: return "Connecting securely…";
-        case ConnState::Registering: return "Joining…";
-        case ConnState::Chatting: return "Online";
-        case ConnState::Disconnected: break;
+    switch (client_.state) {
+        case CONN_CONNECTING:
+        case CONN_HANDSHAKING: return "Connecting securely…";
+        case CONN_REGISTERING: return "Joining…";
+        case CONN_CHATTING: return "Online";
+        case CONN_DISCONNECTED: break;
     }
     return tried_ ? "Disconnected" : "Not connected";
 }
 
 const char* App::dmTarget() const {
     // The recipient may have left (or lost their key) since we picked them.
-    return !dm_target_.empty() && client_.canDm(dm_target_) ? dm_target_.c_str() : nullptr;
+    return !dm_target_.empty() && chat_client_can_dm(&client_, dm_target_.c_str()) ? dm_target_.c_str() : nullptr;
 }
 
 /* ------------------------------------------------------------------ */
@@ -246,7 +260,7 @@ void App::draw() {
     drawIdentityWarning();
     ImGui::End();
 
-    if (draw_settings_panel(settings_ui_, settings_, palette_, wallpaper_, client_.serverFingerprint()))
+    if (draw_settings_panel(settings_ui_, settings_, palette_, wallpaper_, client_.server_fp))
         look_dirty_ = true;
     pollImagePicker();
 }
@@ -271,8 +285,8 @@ void App::drawLogin() {
     Font st{ fonts.regular, rem(0.85f) };
     Font err{ fonts.regular, rem(0.9f) };
     const float input_h = ui::input_height(), button_h = rem(1) * 1.45f + 20;
-    const std::string& error = client_.lastError();
-    bool busy = client_.state() != ConnState::Disconnected;
+    const std::string error = client_.last_error;
+    bool busy = client_.state != CONN_DISCONNECTED;
     std::vector<ui::Line> err_lines = !busy && !error.empty() ? ui::wrap(err, error, width) : std::vector<ui::Line>();
 
     float total = h2.line() + gap + st.line() + gap + input_h + gap + input_h + gap + button_h;
@@ -284,8 +298,8 @@ void App::drawLogin() {
     ui::text(dl, ImVec2(x + (width - tw) / 2, y), h2, col(p.text), "TCP Chat");
     y += h2.line() + gap;
 
-    ConnState s = client_.state();
-    ImVec4 dot = s == ConnState::Chatting ? p.ok : (s == ConnState::Disconnected && tried_) ? p.danger : p.warn;
+    ConnState s = client_.state;
+    ImVec4 dot = s == CONN_CHATTING ? p.ok : (s == CONN_DISCONNECTED && tried_) ? p.danger : p.warn;
     std::string status = statusText();
     float sw = ui::status(nullptr, ImVec2(), p, dot, status);
     ui::status(dl, ImVec2(x + (width - sw) / 2, y), p, dot, status);
@@ -375,15 +389,15 @@ float App::drawHeader(ImVec2 at, float width) {
 
     float tx = at.x + 16 + 40 + 12, ty = mid - titles_h / 2;
     ui::text(dl, ImVec2(tx, ty), h1, col(p.text), "TCP Chat");
-    std::string status = statusText() + " · " + std::to_string(client_.users().size()) + " online · signed in as " +
-                         client_.name();
-    if (client_.state() == ConnState::Disconnected && reconnect_at_ > 0) {
+    std::string status = statusText() + " · " + std::to_string(client_.user_count) + " online · signed in as " +
+                         client_.name;
+    if (client_.state == CONN_DISCONNECTED && reconnect_at_ > 0) {
         char buf[48];
         std::snprintf(buf, sizeof(buf), " · retrying in %.0fs", std::ceil(std::max(0.0, reconnect_at_ - now_s())));
         status += buf;
     }
-    ConnState s = client_.state();
-    ImVec4 dot = s == ConnState::Chatting ? p.ok : s == ConnState::Disconnected ? p.danger : p.warn;
+    ConnState s = client_.state;
+    ImVec4 dot = s == CONN_CHATTING ? p.ok : s == CONN_DISCONNECTED ? p.danger : p.warn;
     ui::status(dl, ImVec2(tx, ty + h1.line()), p, dot, status);
 
     ImGui::SetCursorScreenPos(ImVec2(at.x + width - 16 - 38, mid - 19));
@@ -402,7 +416,9 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     // .typing at the bottom: min-height 1.6em of 0.8rem, padding 2px 20px.
     Font typing{ fonts.italic, rem(0.8f) };
     const float typing_h = std::max(typing.px * 1.6f, typing.line()) + 4;
-    std::vector<std::string> names = client_.typingNames();
+    const char* typing_names[CHAT_TYPING_MAX];
+    int typing_count = chat_client_typing_names(&client_, typing_names, CHAT_TYPING_MAX);
+    std::vector<std::string> names(typing_names, typing_names + typing_count);
     std::string t;
     if (names.size() == 1) t = names[0] + " is typing…";
     else if (names.size() == 2) t = names[0] + " and " + names[1] + " are typing…";
@@ -424,19 +440,19 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
 
     // An older page was inserted above: once its height is known (the frame
     // after), scroll so the same messages stay in view.
-    if (restore_from_bottom_ >= 0 && client_.prependVersion() != seen_prepend_ && prepend_settled_) {
+    if (restore_from_bottom_ >= 0 && client_.prepend_version != seen_prepend_ && prepend_settled_) {
         ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollMaxY() - restore_from_bottom_));
         restore_from_bottom_ = -1;
-        seen_prepend_ = client_.prependVersion();
+        seen_prepend_ = client_.prepend_version;
         prepend_settled_ = false;
-    } else if (client_.prependVersion() != seen_prepend_) {
+    } else if (client_.prepend_version != seen_prepend_) {
         prepend_settled_ = true;
     }
 
     HistoryTop top = HistoryTop::None;
-    if (client_.hasOlder() == 1) top = client_.loadingOlder() ? HistoryTop::Loading : HistoryTop::Load;
-    else if (client_.hasOlder() == 0) top = HistoryTop::Beginning;
-    ChatViewInput in{ client_.lines(), client_.reactions(), client_.name() };
+    if (client_.has_older == 1) top = client_.loading_older ? HistoryTop::Loading : HistoryTop::Load;
+    else if (client_.has_older == 0) top = HistoryTop::Beginning;
+    ChatViewInput in{ &client_, client_.name };
     in.top = top;
     in.menu_open = menu_id_;
     in.scroll_to = scroll_to_;
@@ -447,7 +463,7 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
     scroll_to_ = 0; // applied, or the message is not loaded: nothing to do
 
     // Near the top (or the link clicked): ask for the page before it.
-    if ((ev.load_older || (ImGui::GetScrollY() < 80 && ImGui::GetScrollMaxY() > 0)) && client_.loadOlder())
+    if ((ev.load_older || (ImGui::GetScrollY() < 80 && ImGui::GetScrollMaxY() > 0)) && chat_client_load_older(&client_))
         restore_from_bottom_ = ImGui::GetScrollMaxY() - ImGui::GetScrollY();
     if (ev.reply) startReply(*ev.reply);
     if (ev.react_menu) { // the 😊 button toggles the menu
@@ -455,7 +471,7 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
         menu_id_ = same ? 0 : ev.react_menu;
         menu_mode_ = same ? 0 : 1;
     }
-    if (ev.toggle_id) client_.react(ev.toggle_id, ev.toggle_emoji, ev.toggle_on);
+    if (ev.toggle_id) chat_client_react(&client_, ev.toggle_id, ev.toggle_emoji.c_str(), ev.toggle_on);
     if (ev.show_id) {
         scroll_to_ = flash_id_ = ev.show_id;
         flash_since_ = ImGui::GetTime();
@@ -470,9 +486,9 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
         }
     }
 
-    uint64_t v = client_.linesVersion();
+    uint64_t v = client_.lines_version;
     if (v != seen_version_) {
-        const ChatLine* last = client_.lines().empty() ? nullptr : &client_.lines().back();
+        const ChatLine* last = client_.line_count ? &client_.lines[client_.line_count - 1] : nullptr;
         if (at_bottom || (last && last->own)) ImGui::SetScrollHereY(1.0f);
         seen_version_ = v;
     }
@@ -503,7 +519,7 @@ float App::dmBannerHeight(float width) const {
     if (!to) return 0;
     Font close{ fonts.semibold, rem(1.2f) };
     float close_w = ui::text_width(close, "×") + 12;
-    ImVec2 size = ui::flow(nullptr, ImVec2(), banner_runs(to, client_.safetyWith(to)), width - 32 - 12 - close_w,
+    ImVec2 size = ui::flow(nullptr, ImVec2(), banner_runs(to, safety(to)), width - 32 - 12 - close_w,
                            rem(0.85f) * 1.45f);
     return 6 + std::max(size.y, close.line()) + 6;
 }
@@ -516,7 +532,7 @@ void App::drawDmBanner(ImVec2 at, float width) {
     Font close{ fonts.semibold, rem(1.2f) };
     float close_w = ui::text_width(close, "×") + 12;
     float text_w = width - 32 - 12 - close_w;
-    std::vector<ui::Run> runs = banner_runs(to, client_.safetyWith(to));
+    std::vector<ui::Run> runs = banner_runs(to, safety(to));
     ImVec2 size = ui::flow(nullptr, ImVec2(), runs, text_w, rem(0.85f) * 1.45f);
     ui::flow(dl, ImVec2(at.x + 16, at.y + (h - size.y) / 2), runs, text_w, rem(0.85f) * 1.45f);
 
@@ -538,7 +554,7 @@ void App::drawInputForm(ImVec2 at, float width) {
     const float h = inputFormHeight();
     dl->AddRectFilled(at, ImVec2(at.x + width, at.y + h), col(p.panel));
     dl->AddLine(ImVec2(at.x, at.y + 0.5f), ImVec2(at.x + width, at.y + 0.5f), col(p.border));
-    const bool online = client_.state() == ConnState::Chatting;
+    const bool online = client_.state == CONN_CHATTING;
     const float mid = at.y + 1 + (h - 1) / 2;
 
     // Emoji button, the pill input, and "Send" (gap 8px, padding 10px 14px).
@@ -574,7 +590,7 @@ void App::drawInputForm(ImVec2 at, float width) {
                            &input_cursor_);
     if (ImGui::IsItemEdited()) {
         bool has_text = std::strspn(input_, " \t") != std::strlen(input_);
-        if (!dmTarget()) client_.notifyTyping(has_text); // never announce typing a DM
+        if (!dmTarget()) chat_client_notify_typing(&client_, has_text); // never announce typing a DM
     }
     ImGui::EndDisabled();
 
@@ -739,7 +755,7 @@ void App::drawUsers(ImVec2 a, ImVec2 b) {
     const Palette& p = palette_;
     dl->AddLine(ImVec2(a.x + 0.5f, a.y), ImVec2(a.x + 0.5f, b.y), col(p.border)); // border-left
 
-    std::vector<std::string> users = client_.users();
+    std::vector<std::string> users(client_.users, client_.users + client_.user_count);
     std::sort(users.begin(), users.end(),
               [](const std::string& x, const std::string& y) { return sort_key(x) < sort_key(y); });
 
@@ -761,8 +777,8 @@ void App::drawUsers(ImVec2 a, ImVec2 b) {
     Font lock_f{ fonts.regular, rem(0.8f) };
     bool any_dm = false;
     for (const std::string& u : users) {
-        bool self = u == client_.name();
-        bool dm = !self && client_.canDm(u);
+        bool self = u == client_.name;
+        bool dm = !self && chat_client_can_dm(&client_, u.c_str());
         any_dm |= dm;
         const float row_h = 6 + 32 + 6;
         ImVec2 ra(x, y), rb(x + width, y + row_h);
@@ -871,7 +887,7 @@ static const char* const QUICK_REACTIONS[] = { "👍", "❤️", "😂", "😮",
 void App::drawReactionMenu() {
     const Palette& p = palette_;
     const uint64_t id = menu_id_;
-    auto react = [this, id](const std::string& e) { client_.react(id, e, true); };
+    auto react = [this, id](const std::string& e) { chat_client_react(&client_, id, e.c_str(), true); };
 
     if (menu_mode_ == 2) { // .emoji-picker.reaction-picker
         float x = menu_left_ ? menu_max_.x : menu_min_.x;
@@ -954,10 +970,10 @@ void App::submitInput() {
     if (text == "/quit" || text == "/exit")
         leave();
     else if (text == "/users")
-        client_.requestUsers();
+        chat_client_request_users(&client_);
     else if (const char* to = dmTarget()) {
-        if (!client_.sendDm(to, text)) return;
-    } else if (!client_.sendText(text, reply_.id))
+        if (!chat_client_send_dm(&client_, to, text.c_str())) return;
+    } else if (!chat_client_send_text(&client_, text.c_str(), reply_.id))
         return; // keep the text so the user can fix it
     else
         reply_ = ReplyTarget(); // sent: the reply is done
@@ -1033,21 +1049,21 @@ bool begin_dialog(const char* id, bool want_open, float width, float* height, co
 void App::drawIdentityWarning() {
     static float height = 360;
     const Palette& p = palette_;
-    if (!begin_dialog("Server identity has changed", client_.identityChanged(), 560, &height, p.danger, p)) return;
+    if (!begin_dialog("Server identity has changed", client_.identity_changed, 560, &height, p.danger, p)) return;
     Dialog d{ ImGui::GetWindowDrawList(), ImVec2(ImGui::GetWindowPos().x + 28, ImGui::GetWindowPos().y + 28), 504 };
     d.heading("Server identity has changed", p.danger);
     d.para("The server presented a different key than the one remembered for this address. Someone may be "
            "intercepting the connection, or the server was reinstalled with a new key. The connection was refused.",
            p.text);
-    d.field("Expected", client_.pinnedFingerprint(), p);
-    d.field("Received", client_.serverFingerprint(), p);
+    d.field("Expected", client_.pinned_fp, p);
+    d.field("Received", client_.server_fp, p);
     d.y += 8;
-    d.para("If the server operator confirms the new fingerprint, remove the line for " + client_.host() + ":" +
-               std::to_string(client_.port()) + " from " + client_.knownServersPath() + ".",
+    d.para("If the server operator confirms the new fingerprint, remove the line for " + std::string(client_.host) +
+               ":" + std::to_string(client_.port) + " from " + client_.known_path + ".",
            p.text);
     ImGui::SetCursorScreenPos(ImVec2(d.at.x, d.at.y + d.y));
     if (ui::button("Close", p, ui::Button::Primary)) {
-        client_.rejectPendingKey(); // clears the warning state
+        chat_client_reject_pending_key(&client_); // clears the warning state
         ImGui::CloseCurrentPopup();
     }
     height = d.y + rem(1) * 1.45f + 20 + 56;

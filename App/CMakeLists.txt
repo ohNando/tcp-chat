@@ -113,7 +113,7 @@ target_link_libraries(chat_core PUBLIC PkgConfig::SODIUM)
 # ---- Application ----------------------------------------------------------
 
 # Networking without any UI, so it can be tested headless.
-add_library(chat_client STATIC src/chat_client.cpp)
+add_library(chat_client STATIC src/chat_client.c)
 target_include_directories(chat_client PUBLIC src)
 target_compile_options(chat_client PRIVATE -Wall -Wextra)
 target_link_libraries(chat_client PUBLIC chat_core)
@@ -144,5 +144,5 @@ target_compile_definitions(format_test PRIVATE
   FORMAT_CASES="${CMAKE_CURRENT_SOURCE_DIR}/../Web/src/chat/format-cases.json")
 
 # Headless test against a running server: client_smoke <host> <port>
-add_executable(client_smoke tests/client_smoke.cpp)
+add_executable(client_smoke tests/client_smoke.c)
 target_link_libraries(client_smoke PRIVATE chat_client)

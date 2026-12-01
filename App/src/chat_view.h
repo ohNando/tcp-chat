@@ -15,9 +15,8 @@
 enum class HistoryTop { None, Load, Loading, Beginning };
 
 struct ChatViewInput {
-    const std::vector<ChatLine>& lines;
-    const std::map<uint64_t, std::vector<Reaction>>& reactions;
-    const std::string& me;        // our name: marks our own reactions
+    const ChatClient* client;     // its lines and reactions
+    const char* me;               // our name: marks our own reactions
     HistoryTop top = HistoryTop::None;
     uint64_t menu_open = 0;       // message whose reaction menu is open (keeps its buttons shown)
     uint64_t scroll_to = 0;       // bring this message into view (a clicked quote)

@@ -31,6 +31,9 @@ struct AutoRun {
 class App {
 public:
     explicit App(const AutoRun& autorun);
+    ~App();
+    App(const App&) = delete;
+    App& operator=(const App&) = delete;
     void poll();
     void draw();
     ImVec4 clearColor() const { return palette_.bg; }
@@ -77,6 +80,7 @@ private:
     void notify(const std::string& title, const std::string& body);
 
     ChatClient client_;
+    std::string safety(const char* name) const;
     AutoRun autorun_;
     Settings settings_;
     char settings_path_[SETTINGS_PATH_MAX] = "";

@@ -1,172 +1,184 @@
-// Nonblocking, single-threaded chat client for the desktop app.
-//
-// Call poll() once per UI frame: it finishes a pending connect(), reads and
-// decrypts whatever arrived, and flushes queued output. Nothing blocks, so
-// the UI never freezes and no threads or locks are needed.
-#pragma once
+/* Nonblocking, single-threaded chat client for the desktop app.
+ *
+ * Call chat_client_poll() once per UI frame: it finishes a pending
+ * connect(), reads and decrypts whatever arrived, and flushes queued output.
+ * Nothing blocks, so the UI never freezes and no threads or locks are
+ * needed.
+ *
+ * The UI reads the state straight from struct ChatClient (lines, users,
+ * state, ...) and changes it only through the functions below. */
+#ifndef CHAT_CLIENT_H
+#define CHAT_CLIENT_H
 
-#include <array>
-#include <cstdint>
-#include <map>
-#include <memory>
-#include <set>
-#include <string>
-#include <vector>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "core.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-enum class ConnState {
-    Disconnected,
-    Connecting,   // TCP connect() in progress
-    Handshaking,  // secure channel being set up
-    Registering,  // NAME sent, waiting for WELCOME or ERR
-    Chatting,
+#include "dm.h"
+#include "framer.h"
+#include "identity.h"
+#include "known_servers.h"
+#include "message.h"
+#include "secure.h"
+
+#define CHAT_ERROR_MAX (KNOWN_PATH_MAX + 64) /* last_error: a server error or a message with a path */
+#define CHAT_TYPING_MAX 64   /* names shown as typing at once */
+
+enum ConnState {
+    CONN_DISCONNECTED,
+    CONN_CONNECTING,   /* TCP connect() in progress */
+    CONN_HANDSHAKING,  /* secure channel being set up */
+    CONN_REGISTERING,  /* NAME sent, waiting for WELCOME or ERR */
+    CONN_CHATTING,
 };
 
+enum LineKind { LINE_CHAT, LINE_SYSTEM, LINE_ERROR, LINE_DM };
+
 struct ChatLine {
-    enum Kind { Chat, System, Error, Dm } kind;
-    std::string name;   // Chat and Dm: the sender
-    std::string to;     // Dm only
-    std::string text;
-    uint64_t timestamp; // ms since epoch (for system lines: when received)
+    enum LineKind kind;
+    char name[NAME_MAX_LEN + 1];  /* Chat and Dm: the sender */
+    char to[NAME_MAX_LEN + 1];    /* Dm only */
+    char text[TEXT_MAX_LEN + 1];
+    uint64_t timestamp;           /* ms since epoch (for system lines: when received) */
     bool own;
-    bool history;       // replayed by the server when we joined
-    uint64_t id = 0;    // the server's message id (Chat only; 0 = not stored)
-    // A reply: the quoted message (name is "" if it no longer exists).
-    uint64_t reply_to = 0;
-    std::string reply_name, reply_text;
+    bool history;                 /* replayed by the server when we joined */
+    uint64_t id;                  /* the server's message id (Chat only; 0 = not stored) */
+    /* A reply: the quoted message (reply_name is "" if it no longer exists). */
+    uint64_t reply_to;
+    char reply_name[NAME_MAX_LEN + 1];
+    char reply_text[REPLY_PREVIEW_MAX + 1];
 };
 
 struct Reaction {
-    std::string emoji;
-    int count = 0;                  // everybody who reacted
-    std::vector<std::string> names; // the first few of them
+    char emoji[EMOJI_MAX_LEN + 1];
+    int count;                    /* everybody who reacted */
+    int shown;                    /* names below: the first few of them */
+    char names[REACTION_NAMES_MAX][NAME_MAX_LEN + 1];
 };
 
-class ChatClient {
-public:
-    // `user_key_path` overrides where the private-message key lives
-    // (default: ~/.config/tcp-chat/user.key); tests use it for two users.
-    explicit ChatClient(const std::string& user_key_path = "");
-    ~ChatClient();
-    ChatClient(const ChatClient&) = delete;
-    ChatClient& operator=(const ChatClient&) = delete;
-
-    // Starts connecting; the name is sent automatically after the handshake.
-    bool connect(const std::string& host, int port, const std::string& name);
-    void disconnect();
-    void poll();
-
-    // `reply_to`: server id of the message being answered (0 = none).
-    bool sendText(const std::string& text, uint64_t reply_to = 0);
-    // Adds (on) or removes our reaction to a stored message.
-    bool react(uint64_t id, const std::string& emoji, bool on);
-    // Reactions by server message id.
-    const std::map<uint64_t, std::vector<Reaction>>& reactions() const { return reactions_; }
-    bool requestUsers();
-
-    // ---- older messages ----------------------------------------------------
-    // The server sends the last messages on join; older ones come in pages.
-    // hasOlder(): -1 not known yet, 0 no, 1 yes.
-    int hasOlder() const { return has_older_; }
-    bool loadingOlder() const { return loading_older_; }
-    bool loadOlder();
-    // Bumps when a page of older lines was inserted at the front (not
-    // counted in linesVersion(), which only tracks lines added at the end).
-    uint64_t prependVersion() const { return prepend_version_; }
-
-    // End-to-end encrypted private messages.
-    bool canDm(const std::string& name) const { return peers_.count(name) != 0; }
-    bool sendDm(const std::string& to, const std::string& text);
-    std::string safetyWith(const std::string& name) const;
-
-    // Typing indicator. Call on every edit of the input box; it sends
-    // TYPING at most every 2 s, and "stopped" when the box is cleared.
-    void notifyTyping(bool has_text);
-    // Members currently typing (indicators expire after 5 s).
-    std::vector<std::string> typingNames();
-    void quit();
-
-    // ---- trust on first use -------------------------------------------
-    // When the server key is unknown the handshake is refused and the key
-    // is kept here until the user decides.
-    bool trustPending() const { return trust_pending_; }
-    bool identityChanged() const { return identity_changed_; }
-    const std::string& serverFingerprint() const { return server_fp_; }
-    const std::string& pinnedFingerprint() const { return pinned_fp_; }
-    const std::string& knownServersPath() const { return known_path_; }
-    void acceptPendingKey();   // saves the key and reconnects
-    void rejectPendingKey();   // also dismisses the identity-changed state
-
-    // ---- state for the UI ------------------------------------------------
-    ConnState state() const { return state_; }
-    const std::string& host() const { return host_; }
-    int port() const { return port_; }
-    const std::string& name() const { return name_; }
-    const std::vector<std::string>& users() const { return users_; }
-    const std::vector<ChatLine>& lines() const { return lines_; }
-    const std::string& lastError() const { return last_error_; }
-    uint64_t linesVersion() const { return lines_version_; } // bumps on change
-
-private:
-    static int emitThunk(void* ctx, const uint8_t* body, size_t len);
-    static int verifyThunk(void* ctx, const unsigned char pk[IDENTITY_PK_BYTES]);
-    int verify(const unsigned char pk[IDENTITY_PK_BYTES]);
-
-    void finishConnect();
-    void readSocket();
-    void flushOutput();
-    void handleRecord(const uint8_t* body, size_t len);
-    void handleMessage(const message_t& m);
-    bool sendMessage(const message_t& m, bool final = false);
-    void fail(const std::string& why);
-    bool alreadyShown(const message_t& chat) const;
-    void addLine(ChatLine::Kind kind, std::string text, std::string name = {},
-                 uint64_t ts = 0, bool own = false, bool history = false, std::string to = {},
-                 uint64_t id = 0);
-    void onPeerKey(const message_t& m);
-    void onDm(const message_t& m);
-    void closeSocket();
-
-    int fd_ = -1;
-    ConnState state_ = ConnState::Disconnected;
-    double connect_started_ = 0;
-
-    std::string host_;
-    int port_ = 0;
-    std::string hostport_;
-    std::string name_;
-
-    framer_t in_{};
-    std::vector<uint8_t> out_;
-    size_t out_off_ = 0;
-    secure_t sec_{};
-    uint32_t tx_seq_ = 0;
-    std::unique_ptr<message_t> scratch_;    // ~8.5 KB, kept off the stack
-    std::vector<uint8_t> plain_;
-
-    std::vector<std::string> users_;
-    std::vector<ChatLine> lines_;
-    uint64_t lines_version_ = 0;
-    std::set<uint64_t> seen_ids_;   // chats on screen, by server id
-    std::map<uint64_t, std::vector<Reaction>> reactions_;
-    uint64_t oldest_id_ = 0;
-    int has_older_ = -1;
-    bool loading_older_ = false;
-    std::vector<ChatLine> page_;    // an older page being received
-    uint64_t prepend_version_ = 0;
-    std::string last_error_;
-
-    user_key_t my_key_{};
-    bool have_key_ = false;
-    std::map<std::string, std::array<uint8_t, DM_KEY_BYTES>> peers_;
-
-    std::map<std::string, double> typing_;  // name -> expiry (steady seconds)
-    bool typing_active_ = false;
-    double typing_sent_at_ = 0;
-
-    bool trust_pending_ = false;
-    bool identity_changed_ = false;
-    std::string server_fp_, pinned_fp_, known_path_;
-    unsigned char pending_pk_[IDENTITY_PK_BYTES] = {};
+/* The reactions on one message. */
+struct Reactions {
+    uint64_t id;
+    int count;
+    struct Reaction* list;
 };
+
+struct Peer {                     /* a user's private-message key */
+    char name[NAME_MAX_LEN + 1];
+    uint8_t key[DM_KEY_BYTES];
+};
+
+struct Typing {
+    char name[NAME_MAX_LEN + 1];
+    double until;                 /* monotonic seconds */
+};
+
+struct ChatClient {
+    /* ---- read by the UI ---- */
+    enum ConnState state;
+    char host[256];
+    int port;
+    char name[NAME_MAX_LEN + 1];
+    char last_error[CHAT_ERROR_MAX];
+
+    struct ChatLine* lines;       /* oldest first */
+    int line_count;
+    uint64_t lines_version;       /* bumps when lines are added at the end */
+    /* Bumps when a page of older lines was inserted at the front. */
+    uint64_t prepend_version;
+    int has_older;                /* older messages on the server: -1 not known, 0 no, 1 yes */
+    bool loading_older;
+
+    char users[USERS_MAX][NAME_MAX_LEN + 1];
+    int user_count;
+
+    /* Trust on first use: when the server key is unknown the handshake is
+     * refused and the key is kept until the UI decides. */
+    bool trust_pending;
+    bool identity_changed;
+    char server_fp[FINGERPRINT_STR_LEN];
+    char pinned_fp[FINGERPRINT_STR_LEN];
+    char known_path[KNOWN_PATH_MAX];
+
+    /* ---- internal ---- */
+    int line_cap;
+    int fd;
+    double connect_started;
+    char hostport[300];
+
+    framer_t in;
+    uint8_t* out;                 /* queued output records */
+    size_t out_len, out_cap, out_off;
+    secure_t sec;
+    uint32_t tx_seq;
+    message_t* scratch;           /* ~8.5 KB, kept off the stack */
+    uint8_t* plain;
+
+    uint64_t* seen_ids;           /* chats on screen, by server id, sorted */
+    int seen_count, seen_cap;
+    struct Reactions* reactions;  /* sorted by id */
+    int reaction_count, reaction_cap;
+    uint64_t oldest_id;
+    struct ChatLine* page;        /* an older page being received */
+    int page_count, page_cap;
+
+    user_key_t my_key;
+    bool have_key;
+    struct Peer* peers;
+    int peer_count, peer_cap;
+
+    struct Typing typing[CHAT_TYPING_MAX];
+    int typing_count;
+    bool typing_active;
+    double typing_sent_at;
+
+    unsigned char pending_pk[IDENTITY_PK_BYTES];
+};
+
+/* `key_file` overrides where the private-message key lives (NULL or "" =
+ * ~/.config/tcp-chat/user.key); tests use it for two users. */
+void chat_client_init(struct ChatClient* c, const char* key_file);
+void chat_client_free(struct ChatClient* c);
+
+/* Starts connecting; the name is sent automatically after the handshake. */
+bool chat_client_connect(struct ChatClient* c, const char* host, int port, const char* name);
+void chat_client_disconnect(struct ChatClient* c);
+void chat_client_poll(struct ChatClient* c);
+/* Says goodbye to the server and disconnects. */
+void chat_client_quit(struct ChatClient* c);
+
+/* `reply_to`: server id of the message being answered (0 = none). */
+bool chat_client_send_text(struct ChatClient* c, const char* text, uint64_t reply_to);
+/* Adds (on) or removes our reaction to a stored message. */
+bool chat_client_react(struct ChatClient* c, uint64_t id, const char* emoji, bool on);
+/* The reactions on a message, or NULL. */
+const struct Reactions* chat_client_reactions(const struct ChatClient* c, uint64_t id);
+bool chat_client_request_users(struct ChatClient* c);
+/* Asks for the page before the oldest message (see has_older). */
+bool chat_client_load_older(struct ChatClient* c);
+
+/* End-to-end encrypted private messages. */
+bool chat_client_can_dm(const struct ChatClient* c, const char* name);
+bool chat_client_send_dm(struct ChatClient* c, const char* to, const char* text);
+/* The safety number with a user into out (DM_SAFETY_STR_LEN), or "". */
+void chat_client_safety_with(const struct ChatClient* c, const char* name, char* out);
+
+/* Typing indicator. Call on every edit of the input box; it sends TYPING at
+ * most every 2 s, and "stopped" when the box is cleared. */
+void chat_client_notify_typing(struct ChatClient* c, bool has_text);
+/* Members currently typing (indicators expire after 5 s): fills names with
+ * pointers valid until the next poll; returns how many. */
+int chat_client_typing_names(struct ChatClient* c, const char** names, int max);
+
+void chat_client_accept_pending_key(struct ChatClient* c);  /* saves the key and reconnects */
+void chat_client_reject_pending_key(struct ChatClient* c);  /* also dismisses identity_changed */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
