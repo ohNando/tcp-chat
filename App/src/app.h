@@ -85,7 +85,7 @@ private:
     Settings settings_;
     char settings_path_[SETTINGS_PATH_MAX] = "";
     Palette palette_{};
-    SettingsUi settings_ui_;
+    SettingsUi settings_ui_ = {};
     Wallpaper wallpaper_;
     ImagePick image_pick_ = {};   // file dialog running on a thread
     bool look_dirty_ = false;   // re-apply the style before the next frame

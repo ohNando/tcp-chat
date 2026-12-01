@@ -251,7 +251,7 @@ void App::draw() {
     drawIdentityWarning();
     ImGui::End();
 
-    if (draw_settings_panel(settings_ui_, settings_, palette_, &wallpaper_, client_.server_fp))
+    if (draw_settings_panel(&settings_ui_, &settings_, &palette_, &wallpaper_, client_.server_fp))
         look_dirty_ = true;
     pollImagePicker();
 }
