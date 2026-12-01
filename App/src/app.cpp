@@ -28,26 +28,28 @@ static double now_s() {
 /* State                                                               */
 /* ------------------------------------------------------------------ */
 
-App::App(const AutoRun& autorun) : autorun_(autorun), settings_path_(settings_path()) {
-    settings_load(settings_, settings_path_);
-    if (!autorun_.theme.empty()) settings_.theme = autorun_.theme == "system" ? "" : autorun_.theme;
+App::App(const AutoRun& autorun) : autorun_(autorun) {
+    settings_defaults(&settings_);
+    settings_path(settings_path_, sizeof(settings_path_));
+    settings_load(&settings_, settings_path_);
+    if (!autorun_.theme.empty()) SETTINGS_SET(settings_.theme, autorun_.theme == "system" ? "" : autorun_.theme.c_str());
     if (!autorun_.wallpaper.empty()) {
         int n;
         const WallpaperInfo* list = wallpaper_list(&n);
         bool builtin = autorun_.wallpaper == "none";
         for (int i = 0; i < n; i++) builtin |= autorun_.wallpaper == list[i].id;
         if (builtin) {
-            settings_.wallpaper = autorun_.wallpaper;
+            SETTINGS_SET(settings_.wallpaper, autorun_.wallpaper.c_str());
         } else {
-            settings_.wallpaper = "custom";
-            settings_.wallpaper_path = autorun_.wallpaper;
+            SETTINGS_SET(settings_.wallpaper, "custom");
+            SETTINGS_SET(settings_.wallpaper_path, autorun_.wallpaper.c_str());
         }
     }
     applyLook();
     settings_ui_.open = autorun_.open_settings;
-    std::snprintf(host_, sizeof(host_), "%s", settings_.host.c_str());
+    std::snprintf(host_, sizeof(host_), "%s", settings_.host);
     std::snprintf(port_text_, sizeof(port_text_), "%d", settings_.port);
-    std::snprintf(name_, sizeof(name_), "%s", settings_.name.c_str());
+    std::snprintf(name_, sizeof(name_), "%s", settings_.name);
 
     if (autorun_.connect) {
         std::snprintf(host_, sizeof(host_), "%s", autorun_.host.c_str());
@@ -134,24 +136,24 @@ void App::pollImagePicker() {
         settings_ui_.picking = false;
         settings_ui_.no_dialog = no_dialog;
         if (!path.empty()) {
-            settings_.wallpaper_path = path;
-            settings_.wallpaper = "custom";
+            SETTINGS_SET(settings_.wallpaper_path, path.c_str());
+            SETTINGS_SET(settings_.wallpaper, "custom");
             look_dirty_ = true;
         }
     }
 }
 
 void App::saveSettings() {
-    settings_save(settings_, settings_path_);
+    settings_save(&settings_, settings_path_);
 }
 
 void App::startConnect() {
     int port = std::atoi(port_text_);
     // Remember what the user typed for next time (not for scripted runs).
     if (!autorun_.connect) {
-        settings_.host = host_;
+        SETTINGS_SET(settings_.host, host_);
         settings_.port = port;
-        settings_.name = name_;
+        SETTINGS_SET(settings_.name, name_);
         saveSettings();
     }
     tried_ = true;

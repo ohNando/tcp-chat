@@ -257,7 +257,7 @@ void Texture::loadPixels(const unsigned char* px, int w, int h) {
 /* ------------------------------------------------------------------ */
 
 const std::string& WallpaperRenderer::syncCustom(const Settings& s) {
-    if (s.wallpaper_path == custom_path_) return custom_error_;
+    if (custom_path_ == s.wallpaper_path) return custom_error_;
     custom_path_ = s.wallpaper_path;
     custom_error_.clear();
     image_.clear();
@@ -291,7 +291,7 @@ Texture& WallpaperRenderer::cached(const std::string& key) {
 
 bool WallpaperRenderer::draw(ImDrawList* dl, ImVec2 p0, ImVec2 p1, const Settings& s, const Palette& p, bool effects,
                              float rounding) {
-    const std::string& id = s.wallpaper;
+    const std::string id = s.wallpaper;
     if (id.empty() || id == "none") return false;
     if (id == "custom") {
         syncCustom(s);

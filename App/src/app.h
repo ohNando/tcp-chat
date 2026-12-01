@@ -78,7 +78,7 @@ private:
     ChatClient client_;
     AutoRun autorun_;
     Settings settings_;
-    std::string settings_path_;
+    char settings_path_[SETTINGS_PATH_MAX] = "";
     Palette palette_{};
     SettingsUi settings_ui_;
     WallpaperRenderer wallpaper_;

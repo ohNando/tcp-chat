@@ -140,11 +140,11 @@ Palette theme_palette(const std::string& id) {
 }
 
 Palette resolve_theme(const Settings& s) {
-    return build(find(s.theme.empty() ? system_theme() : s.theme), s.accent, s.own_bubble, s.other_bubble);
+    return build(find(s.theme[0] ? s.theme : system_theme()), s.accent, s.own_bubble, s.other_bubble);
 }
 
 void apply_style(const Palette& p, const Settings& s) {
-    ui::root_px = s.font_size == "small" ? 13.5f : s.font_size == "large" ? 17.0f : 15.0f;
+    ui::root_px = !std::strcmp(s.font_size, "small") ? 13.5f : !std::strcmp(s.font_size, "large") ? 17.0f : 15.0f;
 
     ImGuiStyle& st = ImGui::GetStyle();
     st = ImGuiStyle(); // start from defaults so switching themes leaves no traces

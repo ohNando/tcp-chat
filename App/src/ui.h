@@ -95,7 +95,7 @@ bool icon_button(const char* id, const char* glyph, const Palette& p, bool disab
 // input.toggle: 40 x 22 switch.
 bool toggle(const char* id, bool* value, const Palette& p);
 // .segmented: options as {value, label}; returns true when changed.
-bool segmented(const char* id, std::string& value, const std::vector<std::pair<std::string, std::string>>& options,
+bool segmented(const char* id, char* value, size_t cap, const char* const (*options)[2], int count,
                const Palette& p);
 // input[type=text], with the accent focus ring. `pill` for the message box.
 bool input(const char* id, const char* hint, char* buf, size_t size, float width, const Palette& p, bool pill,

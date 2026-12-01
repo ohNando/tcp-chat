@@ -1,6 +1,7 @@
 #include "settings_ui.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -104,8 +105,9 @@ void themes(Ctx& c) {
         float x = (k % 3) * (w + gap), y = c.y + (k / 3) * (h + gap);
         const char* id = i < 0 ? "" : list[i].id;
         const char* label = i < 0 ? "Match system" : list[i].name;
-        if (theme_card(c, x, y, w, id, label, c.s.theme == id) && c.s.theme != id) {
-            c.s.theme = id;
+        bool on = !std::strcmp(c.s.theme, id);
+        if (theme_card(c, x, y, w, id, label, on) && !on) {
+            SETTINGS_SET(c.s.theme, id);
             c.changed = true;
         }
     }
@@ -192,13 +194,13 @@ bool swatch(Ctx& c, float x, float y, float w, const char* id, const char* label
     ImGui::PopID();
     ImDrawList* dl = c.dl();
     ImVec2 a = c.at(x, y), b(a.x + w, a.y + h);
-    bool selected = c.s.wallpaper == id;
+    bool selected = !std::strcmp(c.s.wallpaper, id);
     if (hovered) dl->AddRectFilled(a, b, col(c.p.accent_soft), 10);
     if (selected) dl->AddRect(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, b.y - 1), col(c.p.accent), 9, 0, 2.0f);
 
     ImVec2 sa(a.x + 6, a.y + 6), sb(b.x - 6, sa.y + 48);
     Settings preview = c.s;
-    preview.wallpaper = id;
+    SETTINGS_SET(preview.wallpaper, id);
     if (!c.wr.draw(dl, sa, sb, preview, c.p, false, 6)) dl->AddRectFilled(sa, sb, col(c.p.panel_alt), 6);
     dl->AddRect(sa, sb, col(c.p.border), 6);
     float tw = ui::text_width(f, label);
@@ -258,8 +260,8 @@ void background(Ctx& c, SettingsUi& ui) {
     const float gap = 8, w = (c.width - 3 * gap) / 4, h = swatch_height();
     for (size_t i = 0; i < items.size(); i++) {
         float x = (i % 4) * (w + gap), y = c.y + (i / 4) * (h + gap);
-        if (swatch(c, x, y, w, items[i].first, items[i].second) && c.s.wallpaper != items[i].first) {
-            c.s.wallpaper = items[i].first;
+        if (swatch(c, x, y, w, items[i].first, items[i].second) && std::strcmp(c.s.wallpaper, items[i].first)) {
+            SETTINGS_SET(c.s.wallpaper, items[i].first);
             c.changed = true;
         }
     }
@@ -283,8 +285,8 @@ void background(Ctx& c, SettingsUi& ui) {
         o.pad = ImVec2(6, 4);
         c.cursor(up_w + 10, c.y + (up_h - (link.line() + 8)) / 2);
         if (ui::button("Remove my image", c.p, ui::Button::Link, o)) {
-            c.s.wallpaper_path.clear();
-            if (c.s.wallpaper == "custom") c.s.wallpaper = "none";
+            c.s.wallpaper_path[0] = '\0';
+            if (!std::strcmp(c.s.wallpaper, "custom")) SETTINGS_SET(c.s.wallpaper, "none");
             c.changed = true;
         }
     }
@@ -300,8 +302,8 @@ void background(Ctx& c, SettingsUi& ui) {
         ui::ButtonOpts o;
         o.width = 70;
         if ((ui::button("Use", c.p, ui::Button::Primary, o) || enter) && ui.path[0]) {
-            c.s.wallpaper_path = ui.path;
-            c.s.wallpaper = "custom";
+            SETTINGS_SET(c.s.wallpaper_path, ui.path);
+            SETTINGS_SET(c.s.wallpaper, "custom");
             ui.path[0] = '\0';
             c.changed = true;
         }
@@ -317,7 +319,7 @@ void background(Ctx& c, SettingsUi& ui) {
         }
     }
 
-    if (c.s.wallpaper != "none") {
+    if (std::strcmp(c.s.wallpaper, "none")) {
         slider(c, "Dim", &c.s.dim, 0, 0.8f, 0.05f, "%.0f%%", std::round(c.s.dim * 100));
         slider(c, "Blur", &c.s.blur, 0, 20, 1, "%.0fpx", c.s.blur);
     }
@@ -348,7 +350,8 @@ void text_layout(Ctx& c) {
     float seg_w = 8;
     for (const char* l : { "S", "M", "L" }) seg_w += std::max(38.0f, ui::text_width(seg, l) + 20);
     setting_row(c, "Text size", seg_w, seg_h, [&] {
-        if (ui::segmented("size", c.s.font_size, { { "small", "S" }, { "medium", "M" }, { "large", "L" } }, c.p))
+        static const char* const sizes[][2] = { { "small", "S" }, { "medium", "M" }, { "large", "L" } };
+        if (ui::segmented("size", c.s.font_size, sizeof(c.s.font_size), sizes, 3, c.p))
             c.changed = true;
     });
     setting_row(c, "Compact messages", 40, 22, [&] {

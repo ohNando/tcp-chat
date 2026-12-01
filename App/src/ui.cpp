@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -348,15 +349,16 @@ bool toggle(const char* id, bool* value, const Palette& p) {
     return pressed;
 }
 
-bool segmented(const char* id, std::string& value, const std::vector<std::pair<std::string, std::string>>& options,
+bool segmented(const char* id, char* value, size_t cap, const char* const (*options)[2], int count,
                const Palette& p) {
     Font f{ fonts.medium, rem(0.85f) };
     // padding 3px around buttons of min-width 38px, padding 5px 10px.
-    std::vector<float> widths;
+    float widths[8];
     float total = 6 + 2;
-    for (auto& o : options) {
-        widths.push_back(std::max(38.0f, text_width(Font{ fonts.semibold, f.px }, o.second) + 20));
-        total += widths.back();
+    if (count > 8) count = 8;
+    for (int i = 0; i < count; i++) {
+        widths[i] = std::max(38.0f, text_width(Font{ fonts.semibold, f.px }, options[i][1]) + 20);
+        total += widths[i];
     }
     float bh = f.line() + 10, h = bh + 6 + 2;
     ImVec2 a = ImGui::GetCursorScreenPos();
@@ -366,23 +368,23 @@ bool segmented(const char* id, std::string& value, const std::vector<std::pair<s
     bool changed = false;
     float x = a.x + 4;
     ImGui::PushID(id);
-    for (size_t i = 0; i < options.size(); i++) {
+    for (int i = 0; i < count; i++) {
         ImGui::SetCursorScreenPos(ImVec2(x, a.y + 4));
-        ImGui::PushID(static_cast<int>(i));
+        ImGui::PushID(i);
         bool clicked = ImGui::InvisibleButton("##s", ImVec2(widths[i], bh));
         bool hovered = ImGui::IsItemHovered();
         ImGui::PopID();
-        bool on = value == options[i].first;
+        bool on = !std::strcmp(value, options[i][0]);
         if (clicked && !on) {
-            value = options[i].first;
+            std::snprintf(value, cap, "%s", options[i][0]);
             changed = true;
             on = true;
         }
         if (on) dl->AddRectFilled(ImVec2(x, a.y + 4), ImVec2(x + widths[i], a.y + 4 + bh), col(p.accent), 7);
         Font lf{ fonts.semibold, f.px };
-        float tw = text_width(lf, options[i].second);
+        float tw = text_width(lf, options[i][1]);
         ImVec4 fg = on ? p.accent_text : hovered ? p.text : p.muted;
-        text(dl, ImVec2(x + (widths[i] - tw) / 2, a.y + 4 + 5), lf, col(fg), options[i].second);
+        text(dl, ImVec2(x + (widths[i] - tw) / 2, a.y + 4 + 5), lf, col(fg), options[i][1]);
         x += widths[i];
     }
     ImGui::PopID();
