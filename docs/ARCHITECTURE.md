@@ -128,13 +128,17 @@ server, in the terminal client, in the desktop app and in the unit tests.
 
 ### Desktop app (`App/src`)
 
+Written in C. The files that call Dear ImGui (`.cpp`) are C++ written like
+C: structs and functions, no C++ standard library.
+
 | File | Role |
 |---|---|
-| `chat_client.cpp` | nonblocking connection, polled once per frame |
-| `app.cpp` | ImGui screens: login, chat, users, DM banner, emoji picker |
+| `chat_client.c` | nonblocking connection, polled once per frame |
+| `format.c`, `settings.c`, `theme.c` | formatting, `desktop.ini`, palettes |
+| `wallpaper.c`, `emoji_cbdt.c` | backgrounds as OpenGL textures; color emoji from Noto Color Emoji's PNG glyphs |
+| `app.cpp` | ImGui screens: login, chat, users, DM banner, reply bar, emoji picker |
 | `chat_view.cpp`, `settings_ui.cpp` | message bubbles and the settings panel |
-| `ui.cpp`, `theme.cpp`, `wallpaper.cpp` | the web client's design in CSS pixels: fonts, widgets, palettes, backgrounds |
-| `emoji_font.cpp` | color emoji from Noto Color Emoji's PNG glyphs |
+| `ui.cpp`, `emoji_font.cpp` | the web client's design in CSS pixels; emoji in ImGui's font atlas |
 | `main.cpp` | GLFW window, command line, screenshot mode |
 
 The app compiles the protocol and crypto modules straight from

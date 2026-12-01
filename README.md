@@ -118,7 +118,7 @@ Settings (the ⚙️ button) change the look of the web and desktop clients.
 |---|---|
 | [`Backend/`](Backend) | C server, terminal client, shared protocol and crypto modules, unit tests |
 | [`Web/`](Web) | React + Vite client, JavaScript protocol implementation, end-to-end test |
-| [`App/`](App) | C++ Dear ImGui desktop client with the web client's design |
+| [`App/`](App) | desktop client in C (drawn with Dear ImGui) with the web client's design |
 | [`docs/`](docs) | protocol, architecture, performance notes and the roadmap |
 
 ## Security

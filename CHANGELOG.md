@@ -8,6 +8,16 @@ change between minor versions). Planned work is in
 
 ## [Unreleased]
 
+### Changed
+
+- The desktop app is written in C now. Only the files that call Dear ImGui
+  are C++, in a C-like style (no C++ standard library, classes or lambdas),
+  checked in CI. It looks and behaves the same.
+
+### Fixed
+
+- Desktop: background textures are freed before the OpenGL context closes.
+
 ## [0.5.0] - 2026-12-01
 
 History that survives restarts, replies, reactions and formatting.

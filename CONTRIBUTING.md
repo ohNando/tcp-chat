@@ -41,6 +41,10 @@ cd App && cmake -S . -B build && cmake --build build -j
   lives in this repository.
 - **C code** builds warning-free with `-Wall -Wextra -Werror`, checks every
   length before copying, and never blocks the event loop.
+- **The desktop app is C too.** Only the files that call Dear ImGui are C++,
+  and they are written like C: structs and functions, C headers, no
+  `std::`, classes, templates or lambdas. `App/scripts/check-c-style.sh`
+  checks this in CI.
 - **Explain the why** in comments when something is not obvious, especially
   in networking code.
 

@@ -1,17 +1,22 @@
 # Desktop app
 
-A native chat client written in C++17 with [Dear ImGui](https://github.com/ocornut/imgui)
+A native chat client written in C, drawn with [Dear ImGui](https://github.com/ocornut/imgui)
 on GLFW + OpenGL 3. It looks like the [web client](../Web): same layout,
 fonts, sizes, themes and backgrounds. It reuses the server's C protocol and
 crypto modules directly from [`Backend/src`](../Backend/src), so it always
 speaks exactly the same wire format.
+
+Dear ImGui is a C++ library, so the few files that call it are C++, written
+like C: structs and plain functions, C headers, no C++ standard library,
+classes, templates or lambdas. They build as C++11 without exceptions or
+RTTI, and `scripts/check-c-style.sh` (run in CI) keeps it that way.
 
 ![Desktop app](../docs/images/desktop.png)
 
 ## Requirements
 
 - Linux (POSIX sockets)
-- CMake 3.20+, a C11 and C++17 compiler
+- CMake 3.20+, a C11 and C++11 compiler
 - GLFW 3, OpenGL, libsodium
 - Internet access on the first configure. CMake fetches, at pinned versions:
   - Dear ImGui v1.92.9b
@@ -64,7 +69,7 @@ server, the port (8080) and a name. The app remembers them for next time.
   in the browser), checked against the same cases as the web client
   (`format_test`).
 - **Color emoji** with a picker. Noto Color Emoji is drawn by a small font
-  loader (`src/emoji_font.cpp`), so no FreeType is needed.
+  loader (`src/emoji_cbdt.c`), so no FreeType is needed.
 - **End-to-end encrypted private messages:**
   - Click a 🔒 name in the user list.
   - The banner shows the safety number to compare with the other person.
@@ -115,18 +120,28 @@ away from your real ones.
 
 ## Source
 
+C, no ImGui:
+
 | File | |
 |---|---|
-| `chat_client.cpp` | nonblocking connection and chat state, no UI |
-| `app.cpp` | the screens: login, chat, user list, DM banner, emoji picker |
-| `chat_view.cpp` | message bubbles, grouping and day separators |
+| `chat_client.c` | nonblocking connection and chat state |
+| `format.c` | message formatting, the same rules as the web client |
+| `settings.c` | `desktop.ini` load and save |
+| `theme.c` | the six palettes (mirroring `Web/src/theme/themes.js`) |
+| `wallpaper.c` | backgrounds, blur, custom pictures and the file dialog |
+| `emoji_cbdt.c` | color emoji from a CBDT bitmap font |
+
+C++ written like C, because they call ImGui:
+
+| File | |
+|---|---|
+| `main.cpp` | GLFW window, command line, screenshot mode |
+| `app.cpp` | the screens: login, chat, user list, DM banner, reply bar, emoji picker |
+| `chat_view.cpp` | message bubbles, quotes, reactions, grouping and day separators |
 | `settings_ui.cpp` | the settings panel |
 | `ui.cpp` | drawing helpers in CSS pixels: fonts, text, buttons, inputs |
-| `theme.cpp` | the six palettes (mirroring `Web/src/theme/themes.js`) |
-| `wallpaper.cpp` | backgrounds, blur and custom pictures |
-| `emoji_font.cpp` | color emoji from a CBDT bitmap font |
-| `settings.cpp` | `desktop.ini` load and save |
-| `main.cpp` | GLFW window, command line, screenshot mode |
+| `emoji_font.cpp` | hands the emoji glyphs to ImGui's font atlas |
+| `imconfig_app.h` | lets ImGui's `ImVec4` and the C code's `struct Color` convert into each other |
 
 ## Tests
 
@@ -140,5 +155,11 @@ It uses temporary key files and checks:
 
 - that an unknown server key is held until accepted
 - joining, message echo and duplicate names
+- private messages between two users, with the same safety number
+- the last 50 messages on join and older pages on request
+- replies and reactions, also in history
 - quitting
 - that a changed server key is refused
+
+`format_test` checks the formatter against the cases shared with the web
+client (`Web/src/chat/format-cases.json`).
