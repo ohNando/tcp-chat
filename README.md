@@ -8,7 +8,8 @@
 An encrypted chat built from scratch to learn how networking really works:
 a single-threaded `epoll` server in C, a binary protocol, a hand-written
 WebSocket implementation, and three clients that all meet in the same room:
-a terminal client, a React web client and a native Dear ImGui desktop app.
+a terminal client, a React web client and a native desktop app written in C
+and drawn with Dear ImGui.
 The web and desktop clients look like a modern messaging app, and look the
 same as each other.
 
@@ -69,6 +70,9 @@ same as each other.
   for how a 34 ms Nagle stall became 0.5 ms.
 - **One look, two toolkits.** The desktop app draws the web client's design
   with Dear ImGui: the same fonts (Noto Sans), sizes, colors and color emoji.
+- **C all the way down.** The server, the terminal client and the desktop
+  app are written in C. Only the desktop files that call Dear ImGui are
+  C++, and they are written like C; CI checks that it stays that way.
 
 ## Architecture
 
