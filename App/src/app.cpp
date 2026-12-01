@@ -440,17 +440,20 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
         prepend_settled_ = true;
     }
 
-    HistoryTop top = HistoryTop::None;
-    if (client_.has_older == 1) top = client_.loading_older ? HistoryTop::Loading : HistoryTop::Load;
-    else if (client_.has_older == 0) top = HistoryTop::Beginning;
-    ChatViewInput in{ &client_, client_.name };
+    HistoryTop top = HISTORY_NONE;
+    if (client_.has_older == 1) top = client_.loading_older ? HISTORY_LOADING : HISTORY_LOAD;
+    else if (client_.has_older == 0) top = HISTORY_BEGINNING;
+    ChatViewInput in;
+    in.client = &client_;
+    in.me = client_.name;
     in.top = top;
     in.menu_open = menu_id_;
     in.scroll_to = scroll_to_;
     in.flash = flash_id_;
     in.flash_since = flash_since_;
     in.interactive = !settings_ui_.open;
-    ChatViewEvents ev = draw_chat_view(in, p, settings_.compact, ImGui::GetMainViewport()->WorkSize.x <= 720);
+    ChatViewEvents ev;
+    draw_chat_view(&in, &p, settings_.compact, ImGui::GetMainViewport()->WorkSize.x <= 720, &ev);
     scroll_to_ = 0; // applied, or the message is not loaded: nothing to do
 
     // Near the top (or the link clicked): ask for the page before it.
@@ -462,7 +465,7 @@ void App::drawChatArea(ImVec2 a, ImVec2 b) {
         menu_id_ = same ? 0 : ev.react_menu;
         menu_mode_ = same ? 0 : 1;
     }
-    if (ev.toggle_id) chat_client_react(&client_, ev.toggle_id, ev.toggle_emoji.c_str(), ev.toggle_on);
+    if (ev.toggle_id) chat_client_react(&client_, ev.toggle_id, ev.toggle_emoji, ev.toggle_on);
     if (ev.show_id) {
         scroll_to_ = flash_id_ = ev.show_id;
         flash_since_ = ImGui::GetTime();
