@@ -2,7 +2,7 @@
 #define STORE_H
 
 /*
- * Message history on disk, in SQLite.
+ * Message history and name owners on disk, in SQLite.
  *
  * Every room message gets a stable id (SQLite's rowid), which clients use
  * to ask for older messages and to drop duplicates after a reconnect.
@@ -38,6 +38,10 @@ typedef struct {
     sqlite3_stmt* react_add;
     sqlite3_stmt* react_del;
     sqlite3_stmt* reactions;
+    sqlite3_stmt* name_get;
+    sqlite3_stmt* name_put;
+    sqlite3_stmt* name_seen;
+    sqlite3_stmt* name_del;
     int retention_days;       /* 0 = keep forever */
     int in_tx;                /* a transaction is open (see store_flush) */
 } store_t;
@@ -83,6 +87,25 @@ int store_reactions(store_t* s, uint64_t id, message_t* out);
  * Returns the number of messages, or -1 on error. */
 int store_page(store_t* s, uint64_t before_id, int limit,
                void (*cb)(void* ctx, const stored_message_t* m), void* ctx, int* more);
+
+/* ---- Name ownership ----
+ * A name belongs to the user key that first used it (see PROTOCOL.md).
+ * Names are stored under name_canonical(), so "Ali" and "ali" are one. */
+#define STORE_KEY_BYTES 32
+#define STORE_NAME_OWNED (-4)
+
+/* Lets `key` use `name`: claims it when nobody owns it, or when its owner
+ * has not used it for more than expiry_days (0 = names never expire).
+ * Returns 0, STORE_NAME_OWNED when another key owns it, or -1 on error. */
+int store_claim_name(store_t* s, const char* name, const uint8_t key[STORE_KEY_BYTES], uint64_t now_ms,
+                     int expiry_days);
+
+/* Notes that `name` was in use until now (its owner left). */
+void store_touch_name(store_t* s, const char* name, uint64_t now_ms);
+
+/* Frees a name for anyone (the server operator's choice). Returns 1 if it
+ * was owned, 0 if not, -1 on error. */
+int store_release_name(store_t* s, const char* name);
 
 /* Commits the messages added since the last call. */
 void store_flush(store_t* s);

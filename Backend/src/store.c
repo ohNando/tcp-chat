@@ -1,5 +1,6 @@
 #include "store.h"
 #include "utility.h"
+#include "validate.h"
 
 #include <sqlite3.h>
 #include <stdio.h>
@@ -64,6 +65,15 @@ int store_open(store_t* s, const char* path, int retention_days) {
         "  name   TEXT NOT NULL,"
         "  emoji  TEXT NOT NULL,"
         "  UNIQUE (msg_id, name, emoji)"
+        ");"
+        /* Who owns a name: its canonical form, as last written, and the
+         * owner's public key. */
+        "CREATE TABLE IF NOT EXISTS names ("
+        "  canon     TEXT PRIMARY KEY,"
+        "  name      TEXT NOT NULL,"
+        "  key       BLOB NOT NULL,"
+        "  created   INTEGER NOT NULL,"
+        "  last_seen INTEGER NOT NULL"
         ");";
     if (sqlite3_exec(s->db, setup, NULL, NULL, NULL) != SQLITE_OK || add_reply_column(s) < 0) {
         fail(s, "cannot create the tables");
@@ -85,6 +95,11 @@ int store_open(store_t* s, const char* path, int retention_days) {
         { &s->react_add, "INSERT OR IGNORE INTO reactions(msg_id, name, emoji) VALUES (?, ?, ?)" },
         { &s->react_del, "DELETE FROM reactions WHERE msg_id = ? AND name = ? AND emoji = ?" },
         { &s->reactions, "SELECT emoji, name FROM reactions WHERE msg_id = ? ORDER BY rowid" },
+        { &s->name_get, "SELECT key, last_seen FROM names WHERE canon = ?" },
+        { &s->name_put, "INSERT INTO names(canon, name, key, created, last_seen) VALUES (?1, ?2, ?3, ?4, ?4) "
+                        "ON CONFLICT(canon) DO UPDATE SET name = ?2, key = ?3, created = ?4, last_seen = ?4" },
+        { &s->name_seen, "UPDATE names SET name = ?2, last_seen = ?3 WHERE canon = ?1" },
+        { &s->name_del, "DELETE FROM names WHERE canon = ?" },
     };
     for (size_t i = 0; i < sizeof(q) / sizeof(q[0]); i++)
         if (sqlite3_prepare_v2(s->db, q[i].sql, -1, q[i].st, NULL) != SQLITE_OK) {
@@ -98,7 +113,8 @@ int store_open(store_t* s, const char* path, int retention_days) {
 void store_close(store_t* s) {
     store_flush(s);
     sqlite3_stmt* all[] = { s->insert, s->page, s->prune, s->prune_reactions, s->preview, s->kinds,
-                            s->has_kind, s->react_add, s->react_del, s->reactions };
+                            s->has_kind, s->react_add, s->react_del, s->reactions, s->name_get,
+                            s->name_put, s->name_seen, s->name_del };
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) sqlite3_finalize(all[i]);
     sqlite3_close(s->db);
     memset(s, 0, sizeof(*s));
@@ -257,4 +273,75 @@ int store_prune(store_t* s, uint64_t now_ms) {
         sqlite3_reset(s->prune_reactions);
     }
     return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* Name ownership                                                      */
+/* ------------------------------------------------------------------ */
+
+#define CANON_MAX (NAME_MAX_LEN * 2 + 1)
+
+/* Updates the name as written and when it was last used. */
+static int name_seen(store_t* s, const char* canon, const char* name, uint64_t now_ms) {
+    sqlite3_reset(s->name_seen);
+    sqlite3_bind_text(s->name_seen, 1, canon, -1, SQLITE_STATIC);
+    sqlite3_bind_text(s->name_seen, 2, name, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(s->name_seen, 3, (sqlite3_int64)now_ms);
+    int rc = sqlite3_step(s->name_seen);
+    sqlite3_clear_bindings(s->name_seen);
+    return rc == SQLITE_DONE ? 0 : fail(s, "cannot update a name");
+}
+
+int store_claim_name(store_t* s, const char* name, const uint8_t key[STORE_KEY_BYTES], uint64_t now_ms,
+                     int expiry_days) {
+    if (!s->db || begin(s) < 0) return -1;
+    char canon[CANON_MAX];
+    name_canonical(name, canon, sizeof(canon));
+
+    sqlite3_reset(s->name_get);
+    sqlite3_bind_text(s->name_get, 1, canon, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(s->name_get);
+    if (rc == SQLITE_ROW) {
+        const void* owner = sqlite3_column_blob(s->name_get, 0);
+        int owner_len = sqlite3_column_bytes(s->name_get, 0);
+        uint64_t last_seen = (uint64_t)sqlite3_column_int64(s->name_get, 1);
+        int same = owner_len == STORE_KEY_BYTES && memcmp(owner, key, STORE_KEY_BYTES) == 0;
+        uint64_t idle = now_ms > last_seen ? now_ms - last_seen : 0;
+        int expired = expiry_days > 0 && idle > (uint64_t)expiry_days * 24 * 3600 * 1000;
+        sqlite3_reset(s->name_get);
+        if (same) return name_seen(s, canon, name, now_ms);
+        if (!expired) return STORE_NAME_OWNED;
+    } else if (rc != SQLITE_DONE) {
+        sqlite3_reset(s->name_get);
+        return fail(s, "cannot look up a name");
+    }
+
+    /* Free, or unused for too long: it is theirs now. */
+    sqlite3_reset(s->name_put);
+    sqlite3_bind_text(s->name_put, 1, canon, -1, SQLITE_STATIC);
+    sqlite3_bind_text(s->name_put, 2, name, -1, SQLITE_STATIC);
+    sqlite3_bind_blob(s->name_put, 3, key, STORE_KEY_BYTES, SQLITE_STATIC);
+    sqlite3_bind_int64(s->name_put, 4, (sqlite3_int64)now_ms);
+    rc = sqlite3_step(s->name_put);
+    sqlite3_clear_bindings(s->name_put);
+    return rc == SQLITE_DONE ? 0 : fail(s, "cannot save a name");
+}
+
+void store_touch_name(store_t* s, const char* name, uint64_t now_ms) {
+    if (!s->db || begin(s) < 0) return;
+    char canon[CANON_MAX];
+    name_canonical(name, canon, sizeof(canon));
+    name_seen(s, canon, name, now_ms);
+}
+
+int store_release_name(store_t* s, const char* name) {
+    if (!s->db || begin(s) < 0) return -1;
+    char canon[CANON_MAX];
+    name_canonical(name, canon, sizeof(canon));
+    sqlite3_reset(s->name_del);
+    sqlite3_bind_text(s->name_del, 1, canon, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(s->name_del);
+    sqlite3_clear_bindings(s->name_del);
+    if (rc != SQLITE_DONE) return fail(s, "cannot release a name");
+    return sqlite3_changes(s->db) > 0 ? 1 : 0;
 }

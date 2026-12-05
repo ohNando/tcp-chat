@@ -4,6 +4,7 @@
 #include <sqlite3.h>
 
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 /* Collects what store_page() hands out. */
@@ -281,6 +282,67 @@ TEST(bad_path_fails_cleanly) {
     CHECK_EQ_INT(store_add(&s, 1, "a", "b", 0), 0);
 }
 
+#define DAY_MS (24ull * 3600 * 1000)
+
+TEST(names_belong_to_the_first_key) {
+    store_t s;
+    CHECK_EQ_INT(store_open(&s, ":memory:", 0), 0);
+    uint8_t alice[STORE_KEY_BYTES], mallory[STORE_KEY_BYTES];
+    memset(alice, 1, sizeof(alice));
+    memset(mallory, 2, sizeof(mallory));
+
+    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", alice, 1000, 0), 0);
+    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", alice, 2000, 0), 0);          /* the owner comes back */
+    CHECK_EQ_INT(store_claim_name(&s, "şükrü", mallory, 3000, 0), STORE_NAME_OWNED); /* case folded */
+    CHECK_EQ_INT(store_claim_name(&s, "ŞÜKRÜ", mallory, 3000, 0), STORE_NAME_OWNED);
+    CHECK_EQ_INT(store_claim_name(&s, "other", alice, 3000, 0), 0);          /* one key, two names */
+
+    CHECK_EQ_INT(store_release_name(&s, "SÜKRÜ"), 0);                        /* a different name */
+    CHECK_EQ_INT(store_release_name(&s, "şükrü"), 1);
+    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", mallory, 4000, 0), 0);        /* free again */
+    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", alice, 5000, 0), STORE_NAME_OWNED);
+    store_close(&s);
+}
+
+TEST(unused_names_expire_only_when_asked) {
+    store_t s;
+    CHECK_EQ_INT(store_open(&s, ":memory:", 0), 0);
+    uint8_t a[STORE_KEY_BYTES], b[STORE_KEY_BYTES];
+    memset(a, 1, sizeof(a));
+    memset(b, 2, sizeof(b));
+    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 0, 30), 0);
+    store_touch_name(&s, "ali", 10 * DAY_MS);                                  /* left after a long stay */
+    CHECK_EQ_INT(store_claim_name(&s, "ali", b, 39 * DAY_MS, 30), STORE_NAME_OWNED);
+    CHECK_EQ_INT(store_claim_name(&s, "ali", b, 41 * DAY_MS, 0), STORE_NAME_OWNED); /* no expiry */
+    CHECK_EQ_INT(store_claim_name(&s, "ali", b, 41 * DAY_MS, 30), 0);          /* 31 days unused */
+    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 42 * DAY_MS, 30), STORE_NAME_OWNED);
+    store_close(&s);
+}
+
+TEST(names_survive_a_restart) {
+    char path[] = "/tmp/tcpchat_names_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    uint8_t a[STORE_KEY_BYTES], b[STORE_KEY_BYTES];
+    memset(a, 1, sizeof(a));
+    memset(b, 2, sizeof(b));
+    store_t s;
+    CHECK_EQ_INT(store_open(&s, path, 0), 0);
+    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 1, 0), 0);
+    store_close(&s);
+    CHECK_EQ_INT(store_open(&s, path, 0), 0);
+    CHECK_EQ_INT(store_claim_name(&s, "ALI", b, 2, 0), STORE_NAME_OWNED);
+    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 3, 0), 0);
+    store_close(&s);
+    unlink(path);
+    char wal[64];
+    snprintf(wal, sizeof(wal), "%s-wal", path);
+    unlink(wal);
+    snprintf(wal, sizeof(wal), "%s-shm", path);
+    unlink(wal);
+}
+
 int main(void) {
     RUN(ids_grow_and_newest_page_is_oldest_first);
     RUN(pages_walk_back_without_gaps);
@@ -295,5 +357,8 @@ int main(void) {
     RUN(old_databases_get_the_reply_column);
     RUN(prune_drops_only_old_messages);
     RUN(bad_path_fails_cleanly);
+    RUN(names_belong_to_the_first_key);
+    RUN(unused_names_expire_only_when_asked);
+    RUN(names_survive_a_restart);
     return TEST_REPORT();
 }
