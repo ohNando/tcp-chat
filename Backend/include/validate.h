@@ -29,7 +29,14 @@ int emoji_valid(const char* s);
  * like "Şükrü" work). No spaces or control characters. */
 int name_valid(const char* s);
 
-/* Case-insensitive (ASCII) comparison used for duplicate detection. */
+/* The form a name is compared and stored in, so that names differing only
+ * in case are one name: ASCII and Latin letters (Latin-1, Latin Extended-A,
+ * so Turkish too) lower-cased, and all of I, İ, ı and i folded to 'i' (in
+ * Turkish "Ali" and "Alı" look alike). Writes at most strlen(name) + 1
+ * bytes; name must be valid UTF-8. */
+void name_canonical(const char* name, char* out, size_t cap);
+
+/* Same canonical name. */
 int name_equal(const char* a, const char* b);
 
 #endif

@@ -65,6 +65,22 @@ TEST(name_equality_ignores_ascii_case) {
     CHECK(!name_equal("ali", "veli"));
 }
 
+TEST(name_equality_folds_latin_and_turkish_letters) {
+    CHECK(name_equal("Şükrü", "şükrü"));
+    CHECK(name_equal("ÇAĞLA", "çağla"));
+    CHECK(name_equal("ÖZGÜR", "özgür"));
+    CHECK(name_equal("İpek", "ipek"));
+    CHECK(name_equal("Alı", "ALI"));       /* dotless ı, I and i look alike */
+    CHECK(name_equal("Zoë", "ZOË"));
+    CHECK(name_equal("Łukasz", "łukasz"));
+    CHECK(name_equal("Ÿves", "ÿves"));
+    CHECK(!name_equal("şükrü", "sukru"));  /* marks still count */
+    CHECK(!name_equal("ali", "ali_"));
+    char out[NAME_MAX_LEN * 2 + 1];
+    name_canonical("Şükrü😀X", out, sizeof(out));
+    CHECK(strcmp(out, "şükrü😀x") == 0);   /* emoji and others kept as they are */
+}
+
 TEST(emoji_rules) {
     CHECK(emoji_valid("👍"));
     CHECK(emoji_valid("👍🏽"));   /* with a skin tone */
@@ -85,6 +101,7 @@ int main(void) {
     RUN(text_rules);
     RUN(name_rules);
     RUN(name_equality_ignores_ascii_case);
+    RUN(name_equality_folds_latin_and_turkish_letters);
     RUN(emoji_rules);
     return TEST_REPORT();
 }
