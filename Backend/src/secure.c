@@ -48,6 +48,16 @@ int secure_client_init(secure_t* s, secure_verify_fn verify,
     return 0;
 }
 
+/* BLAKE2b("TCHT-binding-v1" | transcript): unique to this connection. */
+static void set_binding(secure_t* s, const uint8_t transcript[HS_TRANSCRIPT_LEN]) {
+    static const char context[] = "TCHT-binding-v1";
+    crypto_generichash_state st;
+    crypto_generichash_init(&st, NULL, 0, SECURE_BINDING_BYTES);
+    crypto_generichash_update(&st, (const unsigned char*)context, sizeof(context) - 1);
+    crypto_generichash_update(&st, transcript, HS_TRANSCRIPT_LEN);
+    crypto_generichash_final(&st, s->binding, SECURE_BINDING_BYTES);
+}
+
 /* Server: CLIENT_HELLO -> SERVER_HELLO + header. */
 static int server_on_hello(secure_t* s, const uint8_t* rec, size_t len) {
     client_hello_t ch;
@@ -68,6 +78,7 @@ static int server_on_hello(secure_t* s, const uint8_t* rec, size_t len) {
     uint8_t transcript[HS_TRANSCRIPT_LEN];
     handshake_transcript(transcript, ch.eph_pk, sh.eph_pk, sh.id_pk);
     crypto_sign_detached(sh.sig, NULL, transcript, sizeof(transcript), s->identity->sk);
+    set_binding(s, transcript);
 
     uint8_t buf[SERVER_HELLO_LEN];
     int n = server_hello_encode(&sh, buf, sizeof(buf));
@@ -90,6 +101,7 @@ static int client_on_hello(secure_t* s, const uint8_t* rec, size_t len) {
         return fail(s, "invalid server signature");
 
     memcpy(s->peer_id_pk, sh.id_pk, sizeof(s->peer_id_pk));
+    set_binding(s, transcript);
     if (s->verify && s->verify(s->ctx, sh.id_pk) != 0)
         return fail(s, "server identity not trusted");
 

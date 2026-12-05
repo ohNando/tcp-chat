@@ -78,6 +78,17 @@ TEST(handshake_establishes_both_sides) {
     CHECK(secure_established(&srv));
     CHECK(secure_established(&cli));
     CHECK_EQ_MEM(cli.peer_id_pk, server_id.pk, HS_ID_PK_BYTES);
+    CHECK_EQ_MEM(cli.binding, srv.binding, SECURE_BINDING_BYTES);
+}
+
+TEST(each_connection_has_its_own_binding) {
+    reset();
+    CHECK_EQ_INT(pump(), 0);
+    unsigned char first[SECURE_BINDING_BYTES];
+    memcpy(first, cli.binding, sizeof(first));
+    reset();
+    CHECK_EQ_INT(pump(), 0);
+    CHECK(memcmp(first, cli.binding, sizeof(first)) != 0);
 }
 
 TEST(data_flows_both_ways) {
@@ -213,6 +224,7 @@ int main(void) {
     crypto_sign_seed_keypair(server_id.pk, server_id.sk, seed);
 
     RUN(handshake_establishes_both_sides);
+    RUN(each_connection_has_its_own_binding);
     RUN(data_flows_both_ways);
     RUN(no_data_before_handshake);
     RUN(tampered_record_is_rejected);

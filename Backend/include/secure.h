@@ -35,6 +35,7 @@
 #define SECURE_HEADER_BYTES crypto_secretstream_xchacha20poly1305_HEADERBYTES /* 24 */
 #define SECURE_OVERHEAD     crypto_secretstream_xchacha20poly1305_ABYTES      /* 17 */
 #define SECURE_KEY_BYTES    crypto_kx_SESSIONKEYBYTES                         /* 32 */
+#define SECURE_BINDING_BYTES 32
 
 typedef enum {
     SECURE_CLIENT,
@@ -73,6 +74,10 @@ typedef struct {
     unsigned char eph_sk[crypto_kx_SECRETKEYBYTES];
     unsigned char peer_id_pk[HS_ID_PK_BYTES]; /* client: server identity */
     unsigned char rx_key[SECURE_KEY_BYTES];
+    /* A value only this connection has, the same on both sides: a hash of
+     * the handshake transcript. Proofs bound to it cannot be replayed on
+     * another connection (see nameproof.h). */
+    unsigned char binding[SECURE_BINDING_BYTES];
 
     crypto_secretstream_xchacha20poly1305_state tx;
     crypto_secretstream_xchacha20poly1305_state rx;
