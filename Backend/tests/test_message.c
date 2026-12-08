@@ -14,12 +14,47 @@ static int round_trip(void) {
     return r;
 }
 
-TEST(name_round_trips) {
-    message_init(&in, FT_NAME);
+TEST(account_frames_round_trip) {
+    message_init(&in, FT_SALT_REQ);
     strcpy(in.name, "emirhan");
     CHECK_EQ_INT(round_trip(), 0);
-    CHECK_EQ_INT(out.type, FT_NAME);
+    CHECK_EQ_INT(out.type, FT_SALT_REQ);
     CHECK_EQ_STR(out.name, "emirhan");
+
+    message_init(&in, FT_SALT);
+    strcpy(in.name, "emirhan");
+    in.found = 1;
+    memset(in.salt, 3, SALT_LEN);
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_INT(out.found, 1);
+    CHECK_EQ_MEM(out.salt, in.salt, SALT_LEN);
+
+    message_init(&in, FT_REGISTER);
+    strcpy(in.name, "Şükrü");
+    memset(in.salt, 1, SALT_LEN);
+    memset(in.auth_pk, 2, AUTH_PK_LEN);
+    memset(in.key, 3, DM_KEY_BYTES);
+    memset(in.backup, 4, BACKUP_LEN);
+    memset(in.sig, 5, SIG_LEN);
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_STR(out.name, "Şükrü");
+    CHECK_EQ_MEM(out.salt, in.salt, SALT_LEN);
+    CHECK_EQ_MEM(out.auth_pk, in.auth_pk, AUTH_PK_LEN);
+    CHECK_EQ_MEM(out.key, in.key, DM_KEY_BYTES);
+    CHECK_EQ_MEM(out.backup, in.backup, BACKUP_LEN);
+    CHECK_EQ_MEM(out.sig, in.sig, SIG_LEN);
+
+    message_init(&in, FT_LOGIN);
+    strcpy(in.name, "emirhan");
+    memset(in.sig, 6, SIG_LEN);
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_INT(out.type, FT_LOGIN);
+    CHECK_EQ_MEM(out.sig, in.sig, SIG_LEN);
+
+    message_init(&in, FT_ACCOUNT_KEY);
+    memset(in.backup, 7, BACKUP_LEN);
+    CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_MEM(out.backup, in.backup, BACKUP_LEN);
 }
 
 TEST(msg_and_welcome_round_trip) {
@@ -99,7 +134,7 @@ TEST(decode_rejects_truncated_payload) {
 }
 
 TEST(decode_rejects_trailing_bytes) {
-    message_init(&in, FT_NAME);
+    message_init(&in, FT_SALT_REQ);
     strcpy(in.name, "ali");
     int n = message_encode(&in, 0, wire, sizeof(wire));
     /* Grow the declared payload length by one and append a byte. */
@@ -116,11 +151,11 @@ TEST(decode_rejects_length_mismatch) {
 }
 
 TEST(decode_rejects_overlong_name) {
-    /* Hand-craft a NAME frame whose string is longer than NAME_MAX_LEN. */
+    /* Hand-craft a SALT_REQ frame whose name is longer than NAME_MAX_LEN. */
     message_init(&in, FT_MSG);
     memset(in.text, 'x', NAME_MAX_LEN + 1);
     int n = message_encode(&in, 0, wire, sizeof(wire));
-    wire[1] = FT_NAME;
+    wire[1] = FT_SALT_REQ;
     CHECK_EQ_INT(message_decode(wire, (size_t)n, &out, NULL), -1);
 }
 
@@ -269,11 +304,6 @@ TEST(typing_round_trips) {
 }
 
 TEST(key_and_dm_round_trip) {
-    message_init(&in, FT_KEY);
-    for (int i = 0; i < DM_KEY_BYTES; i++) in.key[i] = (uint8_t)i;
-    CHECK_EQ_INT(round_trip(), 0);
-    CHECK_EQ_MEM(out.key, in.key, DM_KEY_BYTES);
-
     message_init(&in, FT_PEER_KEY);
     strcpy(in.name, "veli");
     memset(in.key, 0xAB, DM_KEY_BYTES);
@@ -311,7 +341,7 @@ TEST(dm_box_length_is_limited) {
 }
 
 int main(void) {
-    RUN(name_round_trips);
+    RUN(account_frames_round_trip);
     RUN(msg_and_welcome_round_trip);
     RUN(chat_round_trips);
     RUN(flags_round_trip);

@@ -1,4 +1,5 @@
 #include "client.h"
+#include "account.h"
 #include "config.h"
 #include "dm.h"
 #include "framer.h"
@@ -14,7 +15,9 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <termios.h>
 #include <time.h>
+#include <unistd.h>
 
 static int sockfd = -1;
 static framer_t in;
@@ -34,6 +37,13 @@ static uint64_t oldest_id;  /* oldest message shown, for /history */
 static uint8_t history_more; /* the server has messages older than oldest_id */
 static int use_color = 0;
 static char hostport[300];
+
+/* Signing in: the account's salt from the server, the keys derived from
+ * the password (kept until WELCOME, to open the DM key backup) and the new
+ * password while it is typed a second time. */
+static uint8_t account_salt[ACCOUNT_SALT_BYTES];
+static account_keys_t account_keys;
+static char new_password[256];
 
 /* Private messages: our long-term key and the keys the server announced. */
 static user_key_t my_key;
@@ -57,14 +67,50 @@ static size_t npeers;
 /* ---------------------------------------------------------------- */
 
 static void prompt(void) {
-    if (state == CLIENT_HANDSHAKE) return;
-    printToConsole(state == CLIENT_NAMING ? "Name: " : PROMPT, 0);
+    switch (state) {
+        case CLIENT_HANDSHAKE: return;
+        case CLIENT_NAMING: printToConsole("Name: ", 0); return;
+        case CLIENT_PASSWORD: printToConsole("Password: ", 0); return;
+        case CLIENT_NEW_PASSWORD: printToConsole("New password: ", 0); return;
+        case CLIENT_REPEAT_PASSWORD: printToConsole("Repeat it: ", 0); return;
+        default: printToConsole(PROMPT, 0); return;
+    }
 }
 
 /* While waiting for the server, typed lines stay buffered. */
 static int input_blocked(void) {
-    return state == CLIENT_HANDSHAKE || state == CLIENT_REGISTERING ||
+    return state == CLIENT_HANDSHAKE || state == CLIENT_ASKING || state == CLIENT_REGISTERING ||
            state == CLIENT_QUITTING;
+}
+
+/* Passwords are not shown while typed (when stdin is a terminal). The
+ * terminal's own settings are put back on exit, also on Ctrl-C. */
+static struct termios saved_tty;
+static int have_saved_tty = 0;
+
+static void restore_tty(int sig) {
+    if (have_saved_tty) tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void set_echo(int on) {
+    struct termios t;
+    if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &t) < 0) return;
+    if (!have_saved_tty) {
+        saved_tty = t;
+        have_saved_tty = 1;
+        signal(SIGINT, restore_tty);
+        signal(SIGTERM, restore_tty);
+    }
+    if (on) t.c_lflag |= ECHO;
+    else t.c_lflag &= ~(tcflag_t)ECHO;
+    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+}
+
+static void set_state(client_state_t s) {
+    state = s;
+    set_echo(s != CLIENT_PASSWORD && s != CLIENT_NEW_PASSWORD && s != CLIENT_REPEAT_PASSWORD);
 }
 
 /* Prints a line above the prompt. */
@@ -288,15 +334,29 @@ static void handle_server_message(message_t* m) {
     for (uint16_t i = 0; i < m->user_count; i++) sanitize(m->users[i]);
 
     switch (m->type) {
-        case FT_WELCOME: {
-            state = CLIENT_CHATTING;
-            show("%s* %s%s", C_INFO, m->text, C_RESET);
-            static message_t key;
-            message_init(&key, FT_KEY);
-            memcpy(key.key, my_key.pk, DM_KEY_BYTES);
-            send_message(&key);
+        case FT_SALT:
+            if (state != CLIENT_ASKING) break;
+            memcpy(account_salt, m->salt, sizeof(account_salt));
+            if (m->found) {
+                set_state(CLIENT_PASSWORD);
+                prompt();
+            } else {
+                set_state(CLIENT_NEW_PASSWORD);
+                show("%s* There is no account named %s yet. Choose a password (at least %d characters) to "
+                     "create it.%s",
+                     C_INFO, my_name, ACCOUNT_PASSWORD_MIN, C_RESET); /* show() prompts */
+            }
             break;
-        }
+        case FT_ACCOUNT_KEY:
+            /* Our DM key, from the account: the same on every device. */
+            if (account_backup_open(account_keys.backup_key, m->backup, &my_key) < 0)
+                show("%s! Could not open your private-message key.%s", C_ERROR, C_RESET);
+            break;
+        case FT_WELCOME:
+            set_state(CLIENT_CHATTING);
+            account_keys_wipe(&account_keys);
+            show("%s* %s%s", C_INFO, m->text, C_RESET);
+            break;
         case FT_PEER_KEY:
             on_peer_key(m);
             break;
@@ -362,7 +422,7 @@ static void handle_server_message(message_t* m) {
             break;
         }
         case FT_ERR:
-            if (state == CLIENT_REGISTERING) state = CLIENT_NAMING;
+            if (state == CLIENT_ASKING || state == CLIENT_REGISTERING) set_state(CLIENT_NAMING);
             show("%s! %s%s", C_ERROR, m->text, C_RESET);
             break;
         default:
@@ -403,7 +463,7 @@ static int handle_socket(void) {
         }
         if (s == SECURE_NONE) {
             if (state == CLIENT_HANDSHAKE && secure_established(&sec)) {
-                state = CLIENT_NAMING;
+                set_state(CLIENT_NAMING);
                 show("%s* Secure connection established.%s", C_INFO, C_RESET);
             }
             continue;
@@ -438,17 +498,70 @@ static int handle_line(const char* line) {
             show("! Name is too long (max %d bytes).", NAME_MAX_LEN);
             return 0;
         }
-        message_init(&m, FT_NAME);
+        /* Is there an account? Its salt comes back in SALT. */
+        message_init(&m, FT_SALT_REQ);
         strcpy(m.name, line);
         strcpy(my_name, line);
-        state = CLIENT_REGISTERING;
+        set_state(CLIENT_ASKING);
+        return send_message(&m);
+    }
+    if (state == CLIENT_PASSWORD) {
+        printToConsole("\n", 0);
+        if (account_derive(line, account_salt, &account_keys) < 0) {
+            show("! Not enough memory to check the password.");
+            return 0;
+        }
+        message_init(&m, FT_LOGIN);
+        strcpy(m.name, my_name);
+        account_sign(&account_keys, sec.binding, my_name, m.sig);
+        set_state(CLIENT_REGISTERING);
+        return send_message(&m);
+    }
+    if (state == CLIENT_NEW_PASSWORD) {
+        printToConsole("\n", 0);
+        if (strlen(line) < ACCOUNT_PASSWORD_MIN || strlen(line) >= sizeof(new_password)) {
+            show("! The password must be %d to %zu characters.", ACCOUNT_PASSWORD_MIN, sizeof(new_password) - 1);
+            return 0;
+        }
+        snprintf(new_password, sizeof(new_password), "%s", line);
+        set_state(CLIENT_REPEAT_PASSWORD);
+        prompt();
+        return 0;
+    }
+    if (state == CLIENT_REPEAT_PASSWORD) {
+        printToConsole("\n", 0);
+        int same = strcmp(line, new_password) == 0;
+        if (!same) {
+            sodium_memzero(new_password, sizeof(new_password));
+            set_state(CLIENT_NEW_PASSWORD);
+            show("! The passwords differ. Choose one again.");
+            return 0;
+        }
+        /* A new account: a fresh salt, and this device's DM key, kept on the
+         * server encrypted with the password. */
+        message_init(&m, FT_REGISTER);
+        strcpy(m.name, my_name);
+        randombytes_buf(m.salt, sizeof(m.salt));
+        int rc = account_derive(new_password, m.salt, &account_keys);
+        sodium_memzero(new_password, sizeof(new_password));
+        if (rc < 0) {
+            show("! Not enough memory to set the password.");
+            return 0;
+        }
+        uint8_t nonce[ACCOUNT_NONCE_BYTES];
+        randombytes_buf(nonce, sizeof(nonce));
+        account_backup_seal(account_keys.backup_key, my_key.sk, nonce, m.backup);
+        memcpy(m.auth_pk, account_keys.auth_pk, sizeof(m.auth_pk));
+        memcpy(m.key, my_key.pk, sizeof(m.key));
+        account_sign(&account_keys, sec.binding, my_name, m.sig);
+        set_state(CLIENT_REGISTERING);
         return send_message(&m);
     }
 
     if (line[0] == '/') {
         if (strcmp(line, "/quit") == 0 || strcmp(line, "/exit") == 0) {
             message_init(&m, FT_QUIT);
-            state = CLIENT_QUITTING;
+            set_state(CLIENT_QUITTING);
             /* Last record of our stream; the server closes, recv() sees EOF. */
             return send_message_ex(&m, 1);
         }
@@ -600,9 +713,11 @@ int main(int argc, char** argv) {
     }
 
     printf("\n");
+    set_echo(1);
     framer_free(&in);
     secure_wipe(&sec);
     user_key_wipe(&my_key);
+    account_keys_wipe(&account_keys);
     close(sockfd);
     return 0;
 }

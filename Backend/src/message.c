@@ -31,7 +31,29 @@ static void get_box(bytebuf_t* b, message_t* m) {
 
 static void encode_payload(const message_t* m, bytebuf_t* b) {
     switch (m->type) {
-        case FT_NAME:
+        case FT_SALT_REQ:
+            bb_put_str(b, m->name);
+            break;
+        case FT_SALT:
+            bb_put_str(b, m->name);
+            bb_put_u8(b, m->found ? 1 : 0);
+            bb_put_bytes(b, m->salt, SALT_LEN);
+            break;
+        case FT_REGISTER:
+            bb_put_str(b, m->name);
+            bb_put_bytes(b, m->salt, SALT_LEN);
+            bb_put_bytes(b, m->auth_pk, AUTH_PK_LEN);
+            bb_put_bytes(b, m->key, DM_KEY_BYTES);
+            bb_put_bytes(b, m->backup, BACKUP_LEN);
+            bb_put_bytes(b, m->sig, SIG_LEN);
+            break;
+        case FT_LOGIN:
+            bb_put_str(b, m->name);
+            bb_put_bytes(b, m->sig, SIG_LEN);
+            break;
+        case FT_ACCOUNT_KEY:
+            bb_put_bytes(b, m->backup, BACKUP_LEN);
+            break;
         case FT_JOIN:
         case FT_LEAVE:
             bb_put_str(b, m->name);
@@ -92,9 +114,6 @@ static void encode_payload(const message_t* m, bytebuf_t* b) {
         case FT_TYPING:
             bb_put_u8(b, m->active ? 1 : 0);
             break;
-        case FT_KEY:
-            bb_put_bytes(b, m->key, DM_KEY_BYTES);
-            break;
         case FT_PEER_KEY:
             bb_put_str(b, m->name);
             bb_put_bytes(b, m->key, DM_KEY_BYTES);
@@ -153,7 +172,29 @@ int message_encode(const message_t* m, uint32_t seq, uint8_t* out, size_t cap) {
 
 static void decode_payload(message_t* m, bytebuf_t* b) {
     switch (m->type) {
-        case FT_NAME:
+        case FT_SALT_REQ:
+            bb_get_str(b, m->name, sizeof(m->name));
+            break;
+        case FT_SALT:
+            bb_get_str(b, m->name, sizeof(m->name));
+            bb_get_u8(b, &m->found);
+            bb_get_bytes(b, m->salt, SALT_LEN);
+            break;
+        case FT_REGISTER:
+            bb_get_str(b, m->name, sizeof(m->name));
+            bb_get_bytes(b, m->salt, SALT_LEN);
+            bb_get_bytes(b, m->auth_pk, AUTH_PK_LEN);
+            bb_get_bytes(b, m->key, DM_KEY_BYTES);
+            bb_get_bytes(b, m->backup, BACKUP_LEN);
+            bb_get_bytes(b, m->sig, SIG_LEN);
+            break;
+        case FT_LOGIN:
+            bb_get_str(b, m->name, sizeof(m->name));
+            bb_get_bytes(b, m->sig, SIG_LEN);
+            break;
+        case FT_ACCOUNT_KEY:
+            bb_get_bytes(b, m->backup, BACKUP_LEN);
+            break;
         case FT_JOIN:
         case FT_LEAVE:
             bb_get_str(b, m->name, sizeof(m->name));
@@ -213,9 +254,6 @@ static void decode_payload(message_t* m, bytebuf_t* b) {
             break;
         case FT_TYPING:
             bb_get_u8(b, &m->active);
-            break;
-        case FT_KEY:
-            bb_get_bytes(b, m->key, DM_KEY_BYTES);
             break;
         case FT_PEER_KEY:
             bb_get_str(b, m->name, sizeof(m->name));

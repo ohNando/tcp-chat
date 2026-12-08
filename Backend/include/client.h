@@ -17,7 +17,11 @@
 typedef enum {
     CLIENT_HANDSHAKE,    /* secure channel being set up */
     CLIENT_NAMING,       /* waiting for the user to type a name */
-    CLIENT_REGISTERING,  /* NAME sent, waiting for WELCOME or ERR */
+    CLIENT_ASKING,       /* SALT_REQ sent: does the account exist? */
+    CLIENT_PASSWORD,     /* typing the account's password */
+    CLIENT_NEW_PASSWORD, /* no such account: typing a password for it */
+    CLIENT_REPEAT_PASSWORD,
+    CLIENT_REGISTERING,  /* LOGIN or REGISTER sent, waiting for WELCOME or ERR */
     CLIENT_CHATTING,
     CLIENT_QUITTING,
 } client_state_t;

@@ -4,7 +4,7 @@
  *   bench [-c clients] [-r rate] [-d seconds] [-s size] [-S slow] [-P server_pid] [host] [port]
  *
  * Opens `clients` encrypted connections from one thread (epoll), registers
- * them as bench-0, bench-1, ..., then every client sends `rate` messages
+ * an account for each (b<run>-0, b<run>-1, ...), then every client sends `rate` messages
  * per second for `seconds`. Each message carries its send time, so when the
  * server broadcasts it back to the sender we get the round-trip latency.
  * Every broadcast copy received by any client counts as one delivery.
@@ -12,6 +12,9 @@
  * With -S, that many extra clients join but never read: their backlog grows
  * on the server until it drops them, which exercises the output buffering.
  * With -P the server's CPU time and memory are read from /proc.
+ *
+ * Every run creates new accounts, so run the server with -A 0 (no limit
+ * on new accounts per address) and preferably -s :memory:.
  */
 
 #define _GNU_SOURCE
@@ -31,9 +34,15 @@
 
 #include <sodium.h>
 
+#include "account.h"
 #include "framer.h"
 #include "message.h"
 #include "secure.h"
+
+/* One password hash for every bench account: Argon2id is slow on purpose,
+ * and the server cost under test does not depend on it. */
+static account_keys_t keys;
+static uint8_t salt[ACCOUNT_SALT_BYTES];
 
 typedef enum { C_CONNECTING, C_HANDSHAKE, C_REGISTERING, C_READY, C_DEAD } cstate_t;
 
@@ -189,8 +198,13 @@ static void on_readable(client_t* c, int measuring) {
             if (r == SECURE_NONE) {
                 if (c->state == C_HANDSHAKE && secure_established(&c->sec)) {
                     c->state = C_REGISTERING;
-                    message_init(&m, FT_NAME);
+                    message_init(&m, FT_REGISTER);
                     snprintf(m.name, sizeof(m.name), "%s", c->name);
+                    memcpy(m.salt, salt, sizeof(m.salt));
+                    memcpy(m.auth_pk, keys.auth_pk, sizeof(m.auth_pk));
+                    randombytes_buf(m.key, sizeof(m.key));       /* no DMs in a benchmark */
+                    randombytes_buf(m.backup, sizeof(m.backup));
+                    account_sign(&keys, c->sec.binding, c->name, m.sig);
                     send_msg(c, &m);
                 }
                 continue;
@@ -299,6 +313,8 @@ int main(int argc, char** argv) {
 
     signal(SIGPIPE, SIG_IGN);
     if (sodium_init() < 0) return 1;
+    if (account_derive("bench password", salt, &keys) < 0) die("account_derive");
+    unsigned run = randombytes_uniform(0x10000); /* new names every run */
 
     struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *ai;
     if (getaddrinfo(host, port, &hints, &ai) != 0) die("getaddrinfo");
@@ -314,7 +330,7 @@ int main(int argc, char** argv) {
         client_t* c = &cl[i];
         c->id = i;
         c->slow = i >= nclients;
-        snprintf(c->name, sizeof(c->name), c->slow ? "slow-%d" : "bench-%d", i);
+        snprintf(c->name, sizeof(c->name), c->slow ? "s%04x-%d" : "b%04x-%d", run, i);
         framer_init(&c->in, RECORD_MAX_BODY);
         c->fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
         if (c->fd < 0) die("socket");

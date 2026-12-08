@@ -3,6 +3,8 @@
 #include "server.h"
 #include "identity.h"
 #include "network.h"
+#include "account.h"
+#include "guard.h"
 #include "store.h"
 #include "utility.h"
 #include "validate.h"
@@ -26,6 +28,10 @@ static source_t ws_listener = { SRC_WS_LISTENER, -1 };
 static source_t sigsrc = { SRC_SIGNAL, -1 };
 static int running = 1;
 static identity_t identity;
+static int name_expiry_days = 0;   /* -N: an account unused this long can be taken, 0 = never */
+static guard_t login_fails;        /* failed logins per account (-F) */
+static guard_t address_fails;      /* and per address, 4x as many: people share addresses */
+static guard_t new_accounts;       /* new accounts per address per hour (-A) */
 static size_t max_members = SERVER_DEFAULT_MAX_CLIENTS;
 static uint64_t idle_timeout_ms = SERVER_DEFAULT_IDLE_TIMEOUT_S * 1000u;
 static char web_root[PATH_MAX];   /* resolved; empty = no static files */
@@ -113,45 +119,55 @@ static void history_send(conn_t* c, uint64_t before_id, int limit, int page) {
     room_send_to(c, &end);
 }
 
-static void handle_name(conn_t* c, const message_t* in) {
-    if (c->registered) {
-        send_error(c, ERR_ALREADY_REGISTERED, "You already have a name.");
-        return;
-    }
-    if (!name_valid(in->name)) {
-        send_error(c, ERR_NAME_INVALID,
-                   "Name must be 2-24 characters: letters, digits, '_', '-' or '.'.");
-        return;
-    }
+/* The address part of "ip:port", for per-address limits. */
+static void peer_address(const conn_t* c, char* out, size_t cap) {
+    snprintf(out, cap, "%s", c->peer);
+    char* colon = strrchr(out, ':');
+    if (colon) *colon = '\0';
+}
 
+/* Checks shared by REGISTER and LOGIN. Returns 0 when the name may be used. */
+static int can_sign_in(conn_t* c, const char* name) {
+    if (c->registered) {
+        send_error(c, ERR_ALREADY_REGISTERED, "You are already signed in.");
+        return -1;
+    }
+    if (!name_valid(name)) {
+        send_error(c, ERR_NAME_INVALID, "Name must be 2-24 characters: letters, digits, '_', '-' or '.'.");
+        return -1;
+    }
     if (room_member_count(&room) >= max_members) {
         send_error(c, ERR_ROOM_FULL, "Chat room is full.");
         c->close_after_flush = 1;
-        return;
+        return -1;
     }
-    if (room_find_name(&room, in->name)) {
-        send_error(c, ERR_NAME_TAKEN, "That name is already taken.");
-        return;
-    }
+    return 0;
+}
 
-    memcpy(c->name, in->name, sizeof(c->name));
+/* Signs the connection in as `name` with DM key `dm_pk`: history, welcome,
+ * the user list and DM keys for them; JOIN and their key for everyone else.
+ * `rejoined`: the account was already here on another connection, which
+ * this one replaced, so the others see no join. */
+static void sign_in(conn_t* c, const char* name, const uint8_t dm_pk[DM_KEY_BYTES], int rejoined) {
+    snprintf(c->name, sizeof(c->name), "%s", name);
+    memcpy(c->user_pk, dm_pk, DM_KEY_BYTES);
+    c->has_key = 1;
     c->registered = 1;
-    log_info("conn %d registered as '%s'", c->id, c->name);
+    log_info("conn %d signed in as '%s'", c->id, c->name);
 
     /* Past messages first: the welcome line then separates old from new. */
     history_send(c, 0, SERVER_HISTORY_MAX, 0);
 
     message_t m;
     message_init(&m, FT_WELCOME);
-    snprintf(m.text, sizeof(m.text), "Welcome, %s! %zu user(s) online.",
-             c->name, room_member_count(&room));
+    snprintf(m.text, sizeof(m.text), "Welcome, %s! %zu user(s) online.", c->name, room_member_count(&room));
     room_send_to(c, &m);
 
     /* New members get the current list right away... */
     room_fill_users(&room, &m);
     room_send_to(c, &m);
 
-    /* ...and the DM keys of everyone who already published one. */
+    /* ...and everyone's DM key. */
     for (size_t i = 0; i < room.max; i++) {
         conn_t* o = room.slots[i];
         if (!o || o == c || !o->registered || !o->has_key) continue;
@@ -161,9 +177,110 @@ static void handle_name(conn_t* c, const message_t* in) {
         room_send_to(c, &m);
     }
 
-    message_init(&m, FT_JOIN);
+    if (!rejoined) {
+        message_init(&m, FT_JOIN);
+        memcpy(m.name, c->name, sizeof(m.name));
+        room_broadcast(&room, &m, c);
+    }
+    message_init(&m, FT_PEER_KEY);
     memcpy(m.name, c->name, sizeof(m.name));
+    memcpy(m.key, c->user_pk, DM_KEY_BYTES);
     room_broadcast(&room, &m, c);
+}
+
+/* The account's salt, so the client can derive its keys from the password.
+ * found = 0 tells it that the name is free to register. */
+static void handle_salt_req(conn_t* c, const message_t* in) {
+    message_t m;
+    message_init(&m, FT_SALT);
+    snprintf(m.name, sizeof(m.name), "%s", in->name);
+    account_t a;
+    if (name_valid(in->name) && store_get_account(&store, in->name, &a) == 1) {
+        m.found = 1;
+        memcpy(m.salt, a.salt, SALT_LEN);
+    }
+    room_send_to(c, &m);
+}
+
+static void handle_register(conn_t* c, const message_t* in) {
+    if (can_sign_in(c, in->name) < 0) return;
+    /* The signature shows the client holds the login key it registers. */
+    if (account_check(in->auth_pk, c->sec.binding, in->name, in->sig) < 0) {
+        send_error(c, ERR_WRONG_PASSWORD, "Could not check your new account. Update the app and try again.");
+        return;
+    }
+    char addr[GUARD_KEY_MAX];
+    peer_address(c, addr, sizeof(addr));
+    account_t a;
+    if (store_get_account(&store, in->name, &a) == 0 && guard_take(&new_accounts, addr, now_ms()) < 0) {
+        send_error(c, ERR_ACCOUNT_LIMIT, "Too many new accounts from your address. Try again in an hour.");
+        return;
+    }
+
+    memset(&a, 0, sizeof(a));
+    snprintf(a.name, sizeof(a.name), "%s", in->name);
+    memcpy(a.salt, in->salt, SALT_LEN);
+    memcpy(a.auth_pk, in->auth_pk, AUTH_PK_LEN);
+    memcpy(a.dm_pk, in->key, DM_KEY_BYTES);
+    memcpy(a.backup, in->backup, BACKUP_LEN);
+    int r = store_create_account(&store, &a, now_ms(), name_expiry_days);
+    if (r == STORE_NAME_OWNED) {
+        send_error(c, ERR_NAME_TAKEN, "That name is taken. Sign in if it is yours, or pick another.");
+        return;
+    }
+    if (r < 0 || room_find_name(&room, in->name)) { /* an expired account still online */
+        send_error(c, ERR_NAME_TAKEN, "That name cannot be registered right now.");
+        return;
+    }
+    log_info("conn %d registered the account '%s'", c->id, a.name);
+    sign_in(c, a.name, a.dm_pk, 0);
+}
+
+static void handle_login(conn_t* c, const message_t* in) {
+    if (can_sign_in(c, in->name) < 0) return;
+    char addr[GUARD_KEY_MAX], canon[GUARD_KEY_MAX];
+    peer_address(c, addr, sizeof(addr));
+    name_canonical(in->name, canon, sizeof(canon));
+    uint64_t now = now_ms();
+    uint64_t wait = guard_wait(&login_fails, canon, now);
+    uint64_t wait_addr = guard_wait(&address_fails, addr, now);
+    if (wait_addr > wait) wait = wait_addr;
+    if (wait) {
+        message_t m;
+        message_init(&m, FT_ERR);
+        m.code = ERR_SLOW_DOWN;
+        snprintf(m.text, sizeof(m.text), "Too many tries. Wait %llu s and try again.",
+                 (unsigned long long)((wait + 999) / 1000));
+        room_send_to(c, &m);
+        return;
+    }
+
+    account_t a;
+    int found = store_get_account(&store, in->name, &a);
+    if (found <= 0 || account_check(a.auth_pk, c->sec.binding, in->name, in->sig) < 0) {
+        guard_fail(&login_fails, canon, now);
+        guard_fail(&address_fails, addr, now);
+        if (found == 0) send_error(c, ERR_NO_SUCH_ACCOUNT, "There is no account with that name.");
+        else send_error(c, ERR_WRONG_PASSWORD, "Wrong name or password.");
+        return;
+    }
+    guard_ok(&login_fails, canon);
+
+    /* Signed in elsewhere already: the newer login wins. */
+    conn_t* old = room_find_name(&room, a.name);
+    if (old) {
+        send_error(old, ERR_SIGNED_IN_ELSEWHERE, "You signed in somewhere else.");
+        old->registered = 0; /* gone from the room now; no LEAVE for the others */
+        old->close_after_flush = 1;
+        log_info("conn %d replaced conn %d for '%s'", c->id, old->id, a.name);
+    }
+
+    /* The DM key, readable only with the password (account.h). */
+    message_t k;
+    message_init(&k, FT_ACCOUNT_KEY);
+    memcpy(k.backup, a.backup, BACKUP_LEN);
+    room_send_to(c, &k);
+    sign_in(c, a.name, a.dm_pk, old != NULL);
 }
 
 static void handle_chat(conn_t* c, const message_t* in) {
@@ -211,17 +328,6 @@ static void handle_react(conn_t* c, const message_t* in) {
 }
 
 /* Stores the member's public DM key and announces it to everybody else. */
-static void handle_key(conn_t* c, const message_t* in) {
-    memcpy(c->user_pk, in->key, DM_KEY_BYTES);
-    c->has_key = 1;
-
-    message_t m;
-    message_init(&m, FT_PEER_KEY);
-    memcpy(m.name, c->name, sizeof(m.name));
-    memcpy(m.key, c->user_pk, DM_KEY_BYTES);
-    room_broadcast(&room, &m, c);
-}
-
 /* Relays an end-to-end encrypted private message. The server cannot read
  * it: it only checks who it is for, then hands the box to the recipient
  * and echoes it to the sender. Deliberately not logged. */
@@ -279,14 +385,21 @@ static void handle_message(conn_t* c, const message_t* m) {
     if (!allow_frame(c, m->type)) return;
 
     /* Before NAME only a few frames make sense. */
-    if (!c->registered && m->type != FT_NAME && m->type != FT_PING && m->type != FT_QUIT) {
-        send_error(c, ERR_NOT_REGISTERED, "Send your name first.");
+    if (!c->registered && m->type != FT_SALT_REQ && m->type != FT_LOGIN && m->type != FT_REGISTER &&
+        m->type != FT_PING && m->type != FT_QUIT) {
+        send_error(c, ERR_NOT_REGISTERED, "Sign in first.");
         return;
     }
 
     switch (m->type) {
-        case FT_NAME:
-            handle_name(c, m);
+        case FT_SALT_REQ:
+            handle_salt_req(c, m);
+            break;
+        case FT_REGISTER:
+            handle_register(c, m);
+            break;
+        case FT_LOGIN:
+            handle_login(c, m);
             break;
         case FT_MSG:
             handle_chat(c, m);
@@ -301,9 +414,6 @@ static void handle_message(conn_t* c, const message_t* m) {
             break;
         case FT_PONG:
             break; /* answer to our heartbeat; receiving it is all that matters */
-        case FT_KEY:
-            handle_key(c, m);
-            break;
         case FT_DM:
             handle_dm(c, m);
             break;
@@ -729,6 +839,7 @@ static void close_conn(conn_t* c) {
     log_info("conn %d (%s) closed", c->id, c->peer);
 
     if (c->registered) {
+        store_touch_name(&store, c->name, now_ms()); /* the account was in use until now */
         message_t m;
         message_init(&m, FT_LEAVE);
         memcpy(m.name, c->name, sizeof(m.name));
@@ -901,7 +1012,7 @@ static void run(void) {
 static void usage(const char* prog) {
     fprintf(stderr,
             "Usage: %s [-p port] [-w ws_port] [-d web_root] [-m max_clients] [-k key_file] [-t seconds]\n"
-            "          [-s history_db] [-H days] [-r rate]\n"
+            "          [-s history_db] [-H days] [-r rate] [-A count] [-F count] [-N days] [-R name]\n"
             "  -p  TCP port to listen on (default %d)\n"
             "  -w  HTTP/WebSocket port, 0 to disable (default %d)\n"
             "  -d  directory with the web client to serve over HTTP (default: none)\n"
@@ -910,10 +1021,14 @@ static void usage(const char* prog) {
             "  -t  drop connections silent for this long, pinging them first (default %d)\n"
             "  -s  message history database, created if missing; :memory: keeps it in RAM (default %s)\n"
             "  -H  delete messages older than this many days, 0 = keep forever (default 0)\n"
-            "  -r  frames per second a client may send, 0 = no limit (default %d, bursts of %dx)\n",
+            "  -r  frames per second a client may send, 0 = no limit (default %d, bursts of %dx)\n"
+            "  -A  new accounts per address per hour, 0 = no limit (default %d)\n"
+            "  -F  failed logins per account or address before each retry must wait, 0 = no wait (default %d)\n"
+            "  -N  an account unused for this many days can be taken by someone else, 0 = never (default 0)\n"
+            "  -R  delete an account (in the history database) so its name is free, then exit\n",
             prog, SERVER_DEFAULT_PORT, SERVER_DEFAULT_WS_PORT, USERS_MAX, SERVER_DEFAULT_MAX_CLIENTS,
             IDENTITY_DEFAULT_PATH, SERVER_DEFAULT_IDLE_TIMEOUT_S, SERVER_DEFAULT_HISTORY_DB,
-            SERVER_DEFAULT_RATE, SERVER_BURST_FACTOR);
+            SERVER_DEFAULT_RATE, SERVER_BURST_FACTOR, SERVER_DEFAULT_NEW_ACCOUNTS, SERVER_DEFAULT_FREE_FAILS);
 }
 
 /* Parses a decimal integer in [min, max]; returns -1 if invalid. */
@@ -932,9 +1047,11 @@ int main(int argc, char** argv) {
     const char* key_path = IDENTITY_DEFAULT_PATH;
     const char* history_db = SERVER_DEFAULT_HISTORY_DB;
     int retention_days = 0;
+    int accounts_per_hour = SERVER_DEFAULT_NEW_ACCOUNTS, free_fails = SERVER_DEFAULT_FREE_FAILS;
+    const char* release_name = NULL;
     int opt;
 
-    while ((opt = getopt(argc, argv, "p:w:d:m:k:t:s:H:r:h")) != -1) {
+    while ((opt = getopt(argc, argv, "p:w:d:m:k:t:s:H:r:A:F:N:R:h")) != -1) {
         long v;
         switch (opt) {
             case 'p':
@@ -994,6 +1111,30 @@ int main(int argc, char** argv) {
                 }
                 retention_days = (int)v;
                 break;
+            case 'A':
+                if ((v = parse_int(optarg, 0, 100000)) < 0) {
+                    fprintf(stderr, "invalid account limit: %s\n", optarg);
+                    return 1;
+                }
+                accounts_per_hour = (int)v;
+                break;
+            case 'F':
+                if ((v = parse_int(optarg, 0, 1000)) < 0) {
+                    fprintf(stderr, "invalid failed login count: %s\n", optarg);
+                    return 1;
+                }
+                free_fails = (int)v;
+                break;
+            case 'N':
+                if ((v = parse_int(optarg, 0, 36500)) < 0) {
+                    fprintf(stderr, "invalid account expiry: %s\n", optarg);
+                    return 1;
+                }
+                name_expiry_days = (int)v;
+                break;
+            case 'R':
+                release_name = optarg;
+                break;
             default:
                 usage(argv[0]);
                 return opt == 'h' ? 0 : 1;
@@ -1018,6 +1159,17 @@ int main(int argc, char** argv) {
     log_info("server fingerprint: %s", fp);
 
     if (store_open(&store, history_db, retention_days) < 0) return 1;
+    if (release_name) { /* an operator's command, not a server run */
+        int r = store_release_name(&store, release_name);
+        store_close(&store);
+        if (r < 0) return 1;
+        printf(r ? "The account '%s' is deleted; the name is free.\n" : "There is no account '%s'.\n",
+               release_name);
+        return 0;
+    }
+    guard_init(&login_fails, free_fails);
+    guard_init(&address_fails, free_fails * 4);
+    guard_init(&new_accounts, accounts_per_hour);
     log_info("message history in %s%s", history_db, retention_days ? "" : " (kept forever)");
     prune_history();
 

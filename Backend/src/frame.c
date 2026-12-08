@@ -3,12 +3,13 @@
 
 int frame_type_known(uint8_t type) {
     switch (type) {
-        case FT_NAME: case FT_MSG: case FT_USERS_REQ: case FT_QUIT:
-        case FT_PING: case FT_PONG: case FT_TYPING: case FT_KEY: case FT_DM:
+        case FT_LOGIN: case FT_MSG: case FT_USERS_REQ: case FT_QUIT:
+        case FT_PING: case FT_PONG: case FT_TYPING: case FT_DM:
         case FT_USER_TYPING: case FT_PEER_KEY: case FT_DM_RECV:
         case FT_WELCOME: case FT_CHAT: case FT_JOIN: case FT_LEAVE:
         case FT_USERS: case FT_ERR: case FT_HISTORY_REQ: case FT_HISTORY_END:
         case FT_REACT: case FT_REACTIONS:
+        case FT_SALT_REQ: case FT_SALT: case FT_REGISTER: case FT_ACCOUNT_KEY:
             return 1;
         default:
             return 0;
@@ -17,7 +18,11 @@ int frame_type_known(uint8_t type) {
 
 const char* frame_type_name(uint8_t type) {
     switch (type) {
-        case FT_NAME:      return "NAME";
+        case FT_LOGIN:     return "LOGIN";
+        case FT_SALT_REQ:  return "SALT_REQ";
+        case FT_SALT:      return "SALT";
+        case FT_REGISTER:  return "REGISTER";
+        case FT_ACCOUNT_KEY: return "ACCOUNT_KEY";
         case FT_MSG:       return "MSG";
         case FT_USERS_REQ: return "USERS_REQ";
         case FT_QUIT:      return "QUIT";
@@ -25,7 +30,6 @@ const char* frame_type_name(uint8_t type) {
         case FT_PONG:      return "PONG";
         case FT_TYPING:    return "TYPING";
         case FT_USER_TYPING: return "USER_TYPING";
-        case FT_KEY:       return "KEY";
         case FT_DM:        return "DM";
         case FT_PEER_KEY:  return "PEER_KEY";
         case FT_DM_RECV:   return "DM_RECV";

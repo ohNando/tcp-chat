@@ -4,7 +4,12 @@
 /*
  * Typed messages carried inside frames. Payload layouts (str = u16 len + bytes):
  *
- *   NAME      str name
+ *   SALT_REQ     str name                    (client -> server, before LOGIN)
+ *   SALT         str name | u8 found | salt[16]
+ *   REGISTER     str name | salt[16] | auth_pk[32] | dm_pk[32] | backup[72] | sig[64]
+ *   LOGIN        str name | sig[64]
+ *   ACCOUNT_KEY  backup[72]                  (server -> client, after LOGIN)
+ *                (see account.h: sig signs the connection's binding)
  *   MSG       str text | u64 reply_to (0 = not a reply)
  *   USERS_REQ (empty)
  *   QUIT      (empty)
@@ -18,7 +23,6 @@
  *   ERR       u16 code | str text
  *   TYPING       u8 active                  (client -> server)
  *   USER_TYPING  str name | u8 active       (server -> client)
- *   KEY          key[32]                    (client -> server)
  *   PEER_KEY     str name | key[32]         (server -> client)
  *   DM           str to | nonce[24] | u16 len | box[len]          (client -> server)
  *   DM_RECV      u64 ts | str from | str to | nonce[24] | u16 len | box[len]
@@ -53,6 +57,11 @@
 
 #define DM_KEY_BYTES   32
 #define DM_NONCE_BYTES 24
+/* Account fields (account.h has the same sizes). */
+#define SALT_LEN    16
+#define AUTH_PK_LEN 32
+#define SIG_LEN     64
+#define BACKUP_LEN  72
 /* Box = Poly1305 tag (16) + plaintext (u64 sent_at + str text). */
 #define DM_BOX_MAX     (16 + 8 + 2 + TEXT_MAX_LEN)
 
@@ -69,6 +78,11 @@ typedef enum {
     ERR_RATE_LIMITED      = 10,
     ERR_NO_SUCH_MESSAGE   = 11,
     ERR_REACTION_INVALID  = 12,
+    ERR_NO_SUCH_ACCOUNT   = 13,  /* LOGIN for a name nobody registered */
+    ERR_WRONG_PASSWORD    = 14,  /* the login signature does not check out */
+    ERR_SLOW_DOWN         = 15,  /* too many failed logins: wait and retry */
+    ERR_SIGNED_IN_ELSEWHERE = 16, /* a newer login of the same account took over */
+    ERR_ACCOUNT_LIMIT     = 17,  /* too many new accounts from this address */
 } error_code_t;
 
 typedef struct {
@@ -96,7 +110,12 @@ typedef struct {
     uint8_t active;                          /* TYPING, USER_TYPING */
     char name[NAME_MAX_LEN + 1];             /* NAME, CHAT, JOIN, LEAVE, PEER_KEY, DM_RECV (from) */
     char to[NAME_MAX_LEN + 1];               /* DM, DM_RECV */
-    uint8_t key[DM_KEY_BYTES];               /* KEY, PEER_KEY */
+    uint8_t key[DM_KEY_BYTES];               /* REGISTER (DM key), PEER_KEY */
+    uint8_t salt[SALT_LEN];                  /* SALT, REGISTER */
+    uint8_t found;                           /* SALT: the account exists */
+    uint8_t auth_pk[AUTH_PK_LEN];            /* REGISTER */
+    uint8_t backup[BACKUP_LEN];              /* REGISTER, ACCOUNT_KEY */
+    uint8_t sig[SIG_LEN];                    /* REGISTER, LOGIN */
     uint8_t nonce[DM_NONCE_BYTES];           /* DM, DM_RECV */
     uint16_t box_len;                        /* DM, DM_RECV */
     uint8_t box[DM_BOX_MAX];                 /* DM, DM_RECV */

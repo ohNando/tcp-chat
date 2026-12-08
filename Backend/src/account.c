@@ -6,6 +6,11 @@
 #include "message.h"
 #include "validate.h"
 
+_Static_assert(ACCOUNT_SALT_BYTES == SALT_LEN, "salt sizes differ");
+_Static_assert(ACCOUNT_PK_BYTES == AUTH_PK_LEN, "auth key sizes differ");
+_Static_assert(ACCOUNT_SIG_BYTES == SIG_LEN, "signature sizes differ");
+_Static_assert(ACCOUNT_BACKUP_BYTES == BACKUP_LEN, "backup sizes differ");
+
 static const char KDF_CONTEXT[crypto_kdf_CONTEXTBYTES] = { 'T', 'C', 'H', 'T', 'a', 'c', 'c', 't' };
 
 int account_derive(const char* password, const uint8_t salt[ACCOUNT_SALT_BYTES], account_keys_t* out) {

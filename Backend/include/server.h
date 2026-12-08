@@ -42,4 +42,9 @@
 #define SERVER_BURST_FACTOR   4
 #define SERVER_MIN_BURST      10
 
+/* Accounts (guard.h): new accounts per address per hour, and failed logins
+ * before each retry must wait. */
+#define SERVER_DEFAULT_NEW_ACCOUNTS 5
+#define SERVER_DEFAULT_FREE_FAILS   5
+
 #endif
