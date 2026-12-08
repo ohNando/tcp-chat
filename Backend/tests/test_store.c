@@ -284,63 +284,74 @@ TEST(bad_path_fails_cleanly) {
 
 #define DAY_MS (24ull * 3600 * 1000)
 
-TEST(names_belong_to_the_first_key) {
+/* An account whose keys are all `fill` bytes. */
+static account_t account(const char* name, uint8_t fill) {
+    account_t a;
+    memset(&a, fill, sizeof(a));
+    snprintf(a.name, sizeof(a.name), "%s", name);
+    a.last_seen = 0;
+    return a;
+}
+
+TEST(accounts_belong_to_whoever_made_them_first) {
     store_t s;
     CHECK_EQ_INT(store_open(&s, ":memory:", 0), 0);
-    uint8_t alice[STORE_KEY_BYTES], mallory[STORE_KEY_BYTES];
-    memset(alice, 1, sizeof(alice));
-    memset(mallory, 2, sizeof(mallory));
+    account_t a = account("Şükrü", 1), m = account("şükrü", 2), got;
 
-    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", alice, 1000, 0), 0);
-    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", alice, 2000, 0), 0);          /* the owner comes back */
-    CHECK_EQ_INT(store_claim_name(&s, "şükrü", mallory, 3000, 0), STORE_NAME_OWNED); /* case folded */
-    CHECK_EQ_INT(store_claim_name(&s, "ŞÜKRÜ", mallory, 3000, 0), STORE_NAME_OWNED);
-    CHECK_EQ_INT(store_claim_name(&s, "other", alice, 3000, 0), 0);          /* one key, two names */
+    CHECK_EQ_INT(store_get_account(&s, "Şükrü", &got), 0);
+    CHECK_EQ_INT(store_create_account(&s, &a, 1000, 0), 0);
+    CHECK_EQ_INT(store_create_account(&s, &m, 2000, 0), STORE_NAME_OWNED); /* case folded */
+    CHECK_EQ_INT(store_get_account(&s, "ŞÜKRÜ", &got), 1);
+    CHECK(strcmp(got.name, "Şükrü") == 0);                                  /* as its owner wrote it */
+    CHECK_EQ_MEM(got.salt, a.salt, STORE_SALT_BYTES);
+    CHECK_EQ_MEM(got.auth_pk, a.auth_pk, STORE_KEY_BYTES);
+    CHECK_EQ_MEM(got.dm_pk, a.dm_pk, STORE_KEY_BYTES);
+    CHECK_EQ_MEM(got.backup, a.backup, STORE_BACKUP_BYTES);
+    CHECK_EQ_INT(got.last_seen, 1000);
 
-    CHECK_EQ_INT(store_release_name(&s, "SÜKRÜ"), 0);                        /* a different name */
+    CHECK_EQ_INT(store_release_name(&s, "SÜKRÜ"), 0);                       /* a different name */
     CHECK_EQ_INT(store_release_name(&s, "şükrü"), 1);
-    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", mallory, 4000, 0), 0);        /* free again */
-    CHECK_EQ_INT(store_claim_name(&s, "Şükrü", alice, 5000, 0), STORE_NAME_OWNED);
+    CHECK_EQ_INT(store_create_account(&s, &m, 3000, 0), 0);                 /* free again */
+    CHECK_EQ_INT(store_get_account(&s, "Şükrü", &got), 1);
+    CHECK_EQ_MEM(got.auth_pk, m.auth_pk, STORE_KEY_BYTES);
     store_close(&s);
 }
 
-TEST(unused_names_expire_only_when_asked) {
+TEST(unused_accounts_expire_only_when_asked) {
     store_t s;
     CHECK_EQ_INT(store_open(&s, ":memory:", 0), 0);
-    uint8_t a[STORE_KEY_BYTES], b[STORE_KEY_BYTES];
-    memset(a, 1, sizeof(a));
-    memset(b, 2, sizeof(b));
-    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 0, 30), 0);
-    store_touch_name(&s, "ali", 10 * DAY_MS);                                  /* left after a long stay */
-    CHECK_EQ_INT(store_claim_name(&s, "ali", b, 39 * DAY_MS, 30), STORE_NAME_OWNED);
-    CHECK_EQ_INT(store_claim_name(&s, "ali", b, 41 * DAY_MS, 0), STORE_NAME_OWNED); /* no expiry */
-    CHECK_EQ_INT(store_claim_name(&s, "ali", b, 41 * DAY_MS, 30), 0);          /* 31 days unused */
-    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 42 * DAY_MS, 30), STORE_NAME_OWNED);
+    account_t a = account("ali", 1), b = account("ali", 2), got;
+    CHECK_EQ_INT(store_create_account(&s, &a, 0, 30), 0);
+    store_touch_name(&s, "ALI", 10 * DAY_MS);                                 /* left after a long stay */
+    CHECK_EQ_INT(store_create_account(&s, &b, 39 * DAY_MS, 30), STORE_NAME_OWNED);
+    CHECK_EQ_INT(store_create_account(&s, &b, 41 * DAY_MS, 0), STORE_NAME_OWNED); /* no expiry */
+    CHECK_EQ_INT(store_create_account(&s, &b, 41 * DAY_MS, 30), 0);         /* 31 days unused */
+    CHECK_EQ_INT(store_get_account(&s, "ali", &got), 1);
+    CHECK_EQ_MEM(got.auth_pk, b.auth_pk, STORE_KEY_BYTES);
     store_close(&s);
 }
 
-TEST(names_survive_a_restart) {
-    char path[] = "/tmp/tcpchat_names_XXXXXX";
+TEST(accounts_survive_a_restart) {
+    char path[] = "/tmp/tcpchat_accounts_XXXXXX";
     int fd = mkstemp(path);
     CHECK(fd >= 0);
     close(fd);
-    uint8_t a[STORE_KEY_BYTES], b[STORE_KEY_BYTES];
-    memset(a, 1, sizeof(a));
-    memset(b, 2, sizeof(b));
+    account_t a = account("ali", 1), b = account("ALI", 2), got;
     store_t s;
     CHECK_EQ_INT(store_open(&s, path, 0), 0);
-    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 1, 0), 0);
+    CHECK_EQ_INT(store_create_account(&s, &a, 1, 0), 0);
     store_close(&s);
     CHECK_EQ_INT(store_open(&s, path, 0), 0);
-    CHECK_EQ_INT(store_claim_name(&s, "ALI", b, 2, 0), STORE_NAME_OWNED);
-    CHECK_EQ_INT(store_claim_name(&s, "ali", a, 3, 0), 0);
+    CHECK_EQ_INT(store_create_account(&s, &b, 2, 0), STORE_NAME_OWNED);
+    CHECK_EQ_INT(store_get_account(&s, "ali", &got), 1);
+    CHECK_EQ_MEM(got.auth_pk, a.auth_pk, STORE_KEY_BYTES);
     store_close(&s);
     unlink(path);
-    char wal[64];
-    snprintf(wal, sizeof(wal), "%s-wal", path);
-    unlink(wal);
-    snprintf(wal, sizeof(wal), "%s-shm", path);
-    unlink(wal);
+    char extra[64];
+    snprintf(extra, sizeof(extra), "%s-wal", path);
+    unlink(extra);
+    snprintf(extra, sizeof(extra), "%s-shm", path);
+    unlink(extra);
 }
 
 int main(void) {
@@ -357,8 +368,8 @@ int main(void) {
     RUN(old_databases_get_the_reply_column);
     RUN(prune_drops_only_old_messages);
     RUN(bad_path_fails_cleanly);
-    RUN(names_belong_to_the_first_key);
-    RUN(unused_names_expire_only_when_asked);
-    RUN(names_survive_a_restart);
+    RUN(accounts_belong_to_whoever_made_them_first);
+    RUN(unused_accounts_expire_only_when_asked);
+    RUN(accounts_survive_a_restart);
     return TEST_REPORT();
 }

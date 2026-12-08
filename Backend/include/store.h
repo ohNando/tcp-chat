@@ -2,7 +2,7 @@
 #define STORE_H
 
 /*
- * Message history and name owners on disk, in SQLite.
+ * Message history and accounts on disk, in SQLite.
  *
  * Every room message gets a stable id (SQLite's rowid), which clients use
  * to ask for older messages and to drop duplicates after a reconnect.
@@ -88,23 +88,39 @@ int store_reactions(store_t* s, uint64_t id, message_t* out);
 int store_page(store_t* s, uint64_t before_id, int limit,
                void (*cb)(void* ctx, const stored_message_t* m), void* ctx, int* more);
 
-/* ---- Name ownership ----
- * A name belongs to the user key that first used it (see PROTOCOL.md).
- * Names are stored under name_canonical(), so "Ali" and "ali" are one. */
-#define STORE_KEY_BYTES 32
-#define STORE_NAME_OWNED (-4)
+/* ---- Accounts ----
+ * A name is an account: whoever created it first owns it (see
+ * PROTOCOL.md, "Accounts"). The server keeps no password, only what the
+ * client derived from it, and names are stored under name_canonical(), so
+ * "Ali" and "ali" are one account. */
+#define STORE_SALT_BYTES   16
+#define STORE_KEY_BYTES    32
+#define STORE_BACKUP_BYTES 72   /* nonce[24] + secretbox(DM seed[32]) */
+#define STORE_NAME_OWNED   (-4)
 
-/* Lets `key` use `name`: claims it when nobody owns it, or when its owner
- * has not used it for more than expiry_days (0 = names never expire).
- * Returns 0, STORE_NAME_OWNED when another key owns it, or -1 on error. */
-int store_claim_name(store_t* s, const char* name, const uint8_t key[STORE_KEY_BYTES], uint64_t now_ms,
-                     int expiry_days);
+typedef struct {
+    char name[NAME_MAX_LEN + 1];          /* as its owner writes it */
+    uint8_t salt[STORE_SALT_BYTES];       /* for the client's password hash */
+    uint8_t auth_pk[STORE_KEY_BYTES];     /* Ed25519: checks login signatures */
+    uint8_t dm_pk[STORE_KEY_BYTES];       /* X25519: the account's DM key */
+    uint8_t backup[STORE_BACKUP_BYTES];   /* the DM key, encrypted by the client */
+    uint64_t last_seen;                   /* ms */
+} account_t;
 
-/* Notes that `name` was in use until now (its owner left). */
+/* Looks up an account. Returns 1 (filled in), 0 if there is none, -1 on
+ * error. */
+int store_get_account(store_t* s, const char* name, account_t* out);
+
+/* Creates an account, unless the name is owned by an account that was used
+ * within the last expiry_days (0 = accounts never expire; an expired one is
+ * replaced). Returns 0, STORE_NAME_OWNED, or -1 on error. */
+int store_create_account(store_t* s, const account_t* a, uint64_t now_ms, int expiry_days);
+
+/* Notes that the account was in use until now (its owner left). */
 void store_touch_name(store_t* s, const char* name, uint64_t now_ms);
 
-/* Frees a name for anyone (the server operator's choice). Returns 1 if it
- * was owned, 0 if not, -1 on error. */
+/* Deletes an account, freeing its name (the server operator's choice).
+ * Returns 1 if it existed, 0 if not, -1 on error. */
 int store_release_name(store_t* s, const char* name);
 
 /* Commits the messages added since the last call. */
