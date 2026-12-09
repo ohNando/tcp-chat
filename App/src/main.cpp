@@ -119,10 +119,13 @@ static void script_run(double elapsed) {
 
 static void usage(const char* prog) {
     fprintf(stderr,
-            "Usage: %s [--connect host port name] [--say text] [--settings] [--emoji] [--dm name]\n"
+            "Usage: %s [--connect host port name [--password pw] [--create]] [--say text] [--settings]\n"
+            "          [--emoji] [--dm name]\n"
             "          [--theme id] [--wallpaper id|image]\n"
             "          [--size WxH] [--screenshot out.ppm --wait seconds] [--script file]\n"
-            "  --connect     connect on start-up\n"
+            "  --connect     sign in on start-up (never kept: see Settings for that)\n"
+            "  --password    the account's password, for --connect\n"
+            "  --create      create the account first, for --connect\n"
             "  --say         send a message once joined\n"
             "  --settings    open the settings window on start-up\n"
             "  --emoji       open the emoji picker once joined (for screenshots)\n"
@@ -153,6 +156,10 @@ int main(int argc, char** argv) {
             autorun.port = atoi(argv[++i]);
             COPY(autorun.name, argv[++i]);
             autorun.connect = true;
+        } else if (!strcmp(argv[i], "--password") && i + 1 < argc) {
+            COPY(autorun.password, argv[++i]);
+        } else if (!strcmp(argv[i], "--create")) {
+            autorun.create = true;
         } else if (!strcmp(argv[i], "--say") && i + 1 < argc) {
             COPY(autorun.say, argv[++i]);
         } else if (!strcmp(argv[i], "--script") && i + 1 < argc) {

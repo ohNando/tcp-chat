@@ -22,6 +22,8 @@ struct AutoRun {
     char host[256];
     int port;
     char name[NAME_MAX_LEN + 1];
+    char password[256];
+    bool create;                             /* register the account */
     char say[TEXT_MAX_LEN + 1];
     bool open_settings;
     bool open_emoji;
@@ -60,6 +62,11 @@ struct App {
     char host[256];
     char port_text[8];
     char name[NAME_MAX_LEN + 1];
+    char password[256];
+    char password2[256];           /* repeated, when creating an account */
+    bool create_mode;              /* the form creates an account */
+    bool remember;                 /* "Keep me signed in" */
+    bool login_saved;              /* remembered (or forgotten) after this sign-in */
     char input[TEXT_MAX_LEN + 1];
     int input_cursor;              /* byte offset of the text cursor */
     bool focus_input;

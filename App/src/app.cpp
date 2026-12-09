@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <sodium.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +12,7 @@
 
 #include "chat_view.h"
 #include "imgui.h"
+#include "saved_login.h"
 #include "ui.h"
 
 extern "C" {
@@ -34,7 +36,8 @@ static float minf(float a, float b) {
 }
 
 static void apply_look(struct App* app);
-static void start_connect(struct App* app);
+static void sign_in(struct App* app);
+static void reconnect(struct App* app);
 
 /* ------------------------------------------------------------------ */
 /* State                                                               */
@@ -53,6 +56,7 @@ void app_init(struct App* app, const struct AutoRun* autorun) {
     app->was_at_bottom = true;
     app->last_msgs_h = -1;
     app->restore_from_bottom = -1;
+    app->remember = !autorun->connect; /* scripted runs never keep a sign-in */
 
     const struct AutoRun* a = &app->autorun;
     if (a->theme[0]) SETTINGS_SET(app->settings.theme, strcmp(a->theme, "system") ? a->theme : "");
@@ -79,7 +83,22 @@ void app_init(struct App* app, const struct AutoRun* autorun) {
         snprintf(app->host, sizeof(app->host), "%s", a->host);
         snprintf(app->port_text, sizeof(app->port_text), "%d", a->port);
         snprintf(app->name, sizeof(app->name), "%s", a->name);
-        start_connect(app);
+        snprintf(app->password, sizeof(app->password), "%s", a->password);
+        snprintf(app->password2, sizeof(app->password2), "%s", a->password);
+        app->create_mode = a->create;
+        sign_in(app);
+        return;
+    }
+    /* Kept signed in on this server: straight into the chat, like Discord. */
+    char hostport[300];
+    snprintf(hostport, sizeof(hostport), "%s:%s", app->host, app->port_text);
+    struct ChatLogin saved;
+    if (saved_login_load(hostport, &saved)) {
+        snprintf(app->name, sizeof(app->name), "%s", saved.name);
+        app->tried = true;
+        app->login_saved = false;
+        chat_client_connect(&app->client, app->host, atoi(app->port_text), &saved);
+        sodium_memzero(&saved, sizeof(saved));
     }
 }
 
@@ -188,17 +207,44 @@ static void save_settings(struct App* app) {
     settings_save(&app->settings, app->settings_path);
 }
 
-static void start_connect(struct App* app) {
+/* Signs in with what the login form holds (the password is not kept). */
+static void sign_in(struct App* app) {
     int port = atoi(app->port_text);
-    /* Remember what the user typed for next time (not for scripted runs). */
+    /* Remember the server and name for next time (not for scripted runs). */
     if (!app->autorun.connect) {
         SETTINGS_SET(app->settings.host, app->host);
         app->settings.port = port;
         SETTINGS_SET(app->settings.name, app->name);
         save_settings(app);
     }
+    struct ChatLogin l;
+    memset(&l, 0, sizeof(l));
+    snprintf(l.name, sizeof(l.name), "%s", app->name);
+    snprintf(l.password, sizeof(l.password), "%s", app->password);
+    l.create = app->create_mode;
+    sodium_memzero(app->password, sizeof(app->password));
+    sodium_memzero(app->password2, sizeof(app->password2));
     app->tried = true;
-    chat_client_connect(&app->client, app->host, port, app->name);
+    app->login_saved = false;
+    chat_client_connect(&app->client, app->host, port, &l);
+    sodium_memzero(&l, sizeof(l));
+}
+
+/* After a dropped connection: the keys from the last sign-in, no password. */
+static void reconnect(struct App* app) {
+    app->login_saved = false;
+    chat_client_connect(&app->client, app->host, atoi(app->port_text), &app->client.login);
+}
+
+/* Settings → Connection → Sign out: forget this device's sign-in. */
+static void sign_out(struct App* app) {
+    saved_login_forget(app->client.hostport);
+    chat_client_quit(&app->client);
+    sodium_memzero(&app->client.login, sizeof(app->client.login));
+    app->joined = false;
+    app->reconnect_at = 0;
+    app->reconnect_attempt = 0;
+    app->settings_ui.open = false;
 }
 
 static void leave(struct App* app) {
@@ -223,9 +269,26 @@ void app_poll(struct App* app) {
         app->reconnect_attempt = 0;
         app->reconnect_at = 0;
     }
+    /* Signed in: keep the keys for next time, or forget an old sign-in. */
+    if (client->signed_in && !app->login_saved) {
+        if (app->remember) saved_login_store(client->hostport, &client->login);
+        else saved_login_forget(client->hostport);
+        app->login_saved = true;
+    }
+    /* Refused (wrong password, signed in elsewhere ...): back to the login
+     * screen. Remembered keys that no longer work are forgotten. */
+    if (client->auth_error && client->state == CONN_DISCONNECTED) {
+        if (client->login.have_seed &&
+            (client->auth_error == ERR_WRONG_PASSWORD || client->auth_error == ERR_NO_SUCH_ACCOUNT)) {
+            saved_login_forget(client->hostport);
+            sodium_memzero(&client->login, sizeof(client->login));
+        }
+        app->joined = false;
+        app->reconnect_at = 0;
+    }
 
     /* Lost the connection while in the room: retry 1s, 2s, 4s ... 15s. */
-    bool blocked = client->trust_pending || client->identity_changed;
+    bool blocked = client->trust_pending || client->identity_changed || client->auth_error;
     if (app->joined && client->state == CONN_DISCONNECTED && !blocked) {
         if (app->reconnect_at == 0) {
             double delay = fmin(15.0, pow(2.0, app->reconnect_attempt));
@@ -233,7 +296,7 @@ void app_poll(struct App* app) {
             app->reconnect_attempt++;
         } else if (now_s() >= app->reconnect_at) {
             app->reconnect_at = 0;
-            start_connect(app);
+            reconnect(app);
         }
     }
 
@@ -293,10 +356,23 @@ static void draw_login(struct App* app) {
     const char* error = app->client.last_error;
     bool busy = app->client.state != CONN_DISCONNECTED;
     struct UiLine err_lines[32];
-    int err_count = !busy && error[0] ? ui_wrap(err, error, NULL, width, err_lines, 32) : 0;
+    /* What is wrong with the form, before asking the server. */
+    const bool create = app->create_mode;
+    const char* problem = "";
+    if (create && app->password[0] && strlen(app->password) < ACCOUNT_PASSWORD_MIN)
+        problem = "Use at least 8 characters for the password.";
+    else if (create && app->password2[0] && strcmp(app->password, app->password2) != 0)
+        problem = "The passwords differ.";
+    if (!problem[0] && !busy) problem = error;
+    int err_count = problem[0] ? ui_wrap(err, problem, NULL, width, err_lines, 32) : 0;
     if (err_count > 32) err_count = 32;
 
-    float total = font_line(h2) + gap + font_line(st) + gap + input_h + gap + input_h + gap + button_h;
+    struct Font small = font(fonts.regular, rem(0.9f));
+    struct Font link_f = font(fonts.medium, rem(0.85f));
+    const float row_h = maxf(22.0f, font_line(small)), link_h = font_line(link_f) + 8;
+    const int inputs = create ? 4 : 3; /* server row, name, password(s) */
+    float total = font_line(h2) + gap + font_line(st) + gap + inputs * (input_h + gap) + row_h + gap + button_h + 8 +
+                  link_h;
     if (err_count) total += gap + err_count * font_line(err);
     float x = roundf(vp->WorkPos.x + (vp->WorkSize.x - width) / 2);
     float y = roundf(vp->WorkPos.y + maxf(24.0f, (vp->WorkSize.y - total) / 2));
@@ -321,19 +397,53 @@ static void draw_login(struct App* app) {
              ImGuiInputTextFlags_CharsDecimal, NULL, NULL);
     y += input_h + gap;
 
+    const ImGuiInputTextFlags enter_flag = ImGuiInputTextFlags_EnterReturnsTrue;
+    const ImGuiInputTextFlags secret = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_Password;
     ImGui::SetCursorScreenPos(ImVec2(x, y));
-    bool enter = ui_input("##name", "Your name", app->name, sizeof(app->name), width, p, false,
-                          ImGuiInputTextFlags_EnterReturnsTrue, NULL, NULL);
+    bool enter = ui_input("##name", "Your name", app->name, sizeof(app->name), width, p, false, enter_flag, NULL, NULL);
     y += input_h + gap;
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    enter |= ui_input("##password", "Password", app->password, sizeof(app->password), width, p, false, secret, NULL,
+                      NULL);
+    y += input_h + gap;
+    if (create) {
+        ImGui::SetCursorScreenPos(ImVec2(x, y));
+        enter |= ui_input("##password2", "Repeat the password", app->password2, sizeof(app->password2), width, p,
+                          false, secret, NULL, NULL);
+        y += input_h + gap;
+    }
+
+    /* "Keep me signed in": a switch and its label. */
+    ImGui::SetCursorScreenPos(ImVec2(x, y + (row_h - 22) / 2));
+    ui_toggle("remember", &app->remember, p);
+    ui_text(dl, ImVec2(x + 40 + 10, y + (row_h - font_line(small)) / 2), small, col(p->text, 1), "Keep me signed in",
+            NULL);
+    y += row_h + gap;
 
     int port = atoi(app->port_text);
-    bool valid = name_valid(app->name) && port > 0 && port < 65536 && app->host[0];
+    bool valid = name_valid(app->name) && port > 0 && port < 65536 && app->host[0] && app->password[0] &&
+                 (!create || (strlen(app->password) >= ACCOUNT_PASSWORD_MIN && !strcmp(app->password, app->password2)));
     ImGui::SetCursorScreenPos(ImVec2(x, y));
     struct ButtonOpts o = ui_button_opts();
     o.width = width;
     o.disabled = busy || !valid;
-    if (ui_button("Join chat", p, UI_BUTTON_PRIMARY, &o) || (enter && valid && !busy)) start_connect(app);
-    y += button_h;
+    if (ui_button(create ? "Create account" : "Sign in", p, UI_BUTTON_PRIMARY, &o) || (enter && valid && !busy))
+        sign_in(app);
+    y += button_h + 8;
+
+    /* Switches between signing in and creating an account. */
+    const char* other = create ? "I already have an account" : "Create an account";
+    struct ButtonOpts lo = ui_button_opts();
+    lo.px = link_f.px;
+    lo.pad = ImVec2(6, 4);
+    float lw = ui_text_width(link_f, other, NULL) + 12;
+    ImGui::SetCursorScreenPos(ImVec2(x + (width - lw) / 2, y));
+    if (ui_button(other, p, UI_BUTTON_LINK, &lo)) {
+        app->create_mode = !create;
+        sodium_memzero(app->password2, sizeof(app->password2));
+        app->client.last_error[0] = '\0';
+    }
+    y += link_h;
 
     if (err_count) {
         y += gap;
@@ -1196,7 +1306,13 @@ void app_draw(struct App* app) {
     draw_identity_warning(app);
     ImGui::End();
 
-    if (draw_settings_panel(&app->settings_ui, &app->settings, &app->palette, &app->wallpaper, app->client.server_fp))
+    const char* account = app->joined ? app->client.name : "";
+    if (draw_settings_panel(&app->settings_ui, &app->settings, &app->palette, &app->wallpaper, account,
+                            app->client.server_fp))
         app->look_dirty = true;
+    if (app->settings_ui.sign_out) {
+        app->settings_ui.sign_out = false;
+        sign_out(app);
+    }
     poll_image_picker(app);
 }

@@ -391,10 +391,30 @@ static void text_layout(struct Ctx* c) {
 
 /* Connection: the server's fingerprint, for people who want to compare it
  * with the one the server printed (web: SettingsPanel.jsx Connection). */
-static void connection(struct Ctx* c, const char* fp) {
-    if (!fp[0]) return;
+static void connection(struct Ctx* c, struct SettingsUi* ui, const char* account, const char* fp) {
+    if (!fp[0] && !account[0]) return;
     section(c, "Connection");
     struct Font label = font(fonts.regular, rem(1));
+    if (account[0]) { /* "Signed in as X" and a "Sign out" link on the right */
+        struct Font link = font(fonts.medium, rem(0.8f));
+        struct ButtonOpts o = ui_button_opts();
+        o.px = link.px;
+        o.pad = ImVec2(6, 4);
+        float link_w = ui_text_width(link, "Sign out", NULL) + 12, link_h = font_line(link) + 8;
+        float row_h = maxf(font_line(label), link_h);
+        char text[NAME_MAX_LEN + 16];
+        snprintf(text, sizeof(text), "Signed in as %s", account);
+        ui_text(draw_list(), at(c, 0, c->y + (row_h - font_line(label)) / 2), label, col(c->p->text, 1), text, NULL);
+        cursor(c, c->width - link_w, c->y + (row_h - link_h) / 2);
+        if (ui_button("Sign out", c->p, UI_BUTTON_LINK, &o)) ui->sign_out = true;
+        c->y += row_h + 4;
+        note(c, "Signing out forgets your sign-in on this device. Your account and messages stay.");
+        if (!fp[0]) {
+            end_section(c);
+            return;
+        }
+        c->y += 12;
+    }
     ui_text(draw_list(), at(c, 0, c->y), label, col(c->p->text, 1), "Server fingerprint", NULL);
     c->y += font_line(label) + 4;
     /* code.fingerprint: monospace .8rem, word-break: break-all */
@@ -414,7 +434,7 @@ static void connection(struct Ctx* c, const char* fp) {
 }
 
 bool draw_settings_panel(struct SettingsUi* ui, struct Settings* s, const struct Palette* p, struct Wallpaper* wr,
-                         const char* server_fp) {
+                         const char* account, const char* server_fp) {
     if (!ui->open) return false;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float pw = PANEL_W < vp->WorkSize.x ? PANEL_W : vp->WorkSize.x;
@@ -466,7 +486,7 @@ bool draw_settings_panel(struct SettingsUi* ui, struct Settings* s, const struct
     colors(&c);
     background(&c, ui);
     text_layout(&c);
-    connection(&c, server_fp);
+    connection(&c, ui, account, server_fp);
     c.y += PAD_BOTTOM;
 
     /* Let the window know how tall the content is, for scrolling. */
