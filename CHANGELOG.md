@@ -8,6 +8,47 @@ change between minor versions). Planned work is in
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+Accounts: a name belongs to whoever created it. Protocol version 3; older
+clients and servers cannot talk to this one.
+
+### Added
+
+- Sign in with a name and a password, or create an account, in the web,
+  desktop and terminal clients. The password never leaves the device: a
+  key derived from it (Argon2id) signs each sign-in for that one
+  connection.
+- Private messages follow the account: the DM key is stored on the server
+  sealed with the password, so a new device reads the same DMs and keeps
+  the same safety numbers.
+- "Keep me signed in" in the web and desktop apps keeps the keys, never
+  the password; Settings → Connection shows who is signed in and has
+  Sign out.
+- Signing in somewhere else signs the older session out ("You signed in
+  somewhere else.").
+- Server options: `-A` new accounts per address per hour, `-F` free failed
+  sign-ins before retries must wait, `-N` delete accounts unused for that
+  many days, `-R name` delete an account.
+
+### Changed
+
+- Names are compared after folding Latin letters to lower case, with
+  `I`, `İ`, `ı` and `i` all the same, so `ALİ` and `ali` are one account.
+  The account keeps its own spelling.
+- The web client uses the libsodium build that includes Argon2id
+  (`libsodium-wrappers-sumo`).
+
+### Removed
+
+- The `NAME` and `KEY` frames (replaced by `LOGIN`, `REGISTER` and the
+  account's stored DM key).
+
+### Fixed
+
+- A connection on the login screen answering the server's heartbeat is no
+  longer told "Sign in first.".
+
 ## [0.5.1] - 2026-12-01
 
 The desktop app in C, and two fixes.
@@ -127,7 +168,8 @@ A rewrite of the original project.
 The original learning project: a thread-per-client TCP chat server and
 client in C, with an early React front end through libwebsockets.
 
-[Unreleased]: https://github.com/ohNando/tcp-chat/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/ohNando/tcp-chat/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.6.0
 [0.5.1]: https://github.com/ohNando/tcp-chat/releases/tag/v0.5.1
 [0.5.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.5.0
 [0.4.0]: https://github.com/ohNando/tcp-chat/releases/tag/v0.4.0

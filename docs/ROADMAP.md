@@ -37,8 +37,9 @@ are a gentle start. See [CONTRIBUTING.md](../CONTRIBUTING.md).
        - Optional password-protected rooms. A password limits who can join;
          it does not hide the room from the server (that is item 10).
        - Needs protocol and server changes.
-3. [ ] [#3](https://github.com/ohNando/tcp-chat/issues/3) **Name ownership:** bind a name to the user's device key (already used
-       for DMs) so nobody else can join under that name.
+3. [x] [#3](https://github.com/ohNando/tcp-chat/issues/3) **Name ownership:** accounts with a name and a password; the
+       password also unlocks the DM key, so DMs stay end-to-end encrypted
+       on every device. Done in v0.6.0.
 
 ### Messaging
 
