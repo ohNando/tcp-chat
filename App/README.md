@@ -70,6 +70,15 @@ server, the port (8080) and a name. The app remembers them for next time.
   (`format_test`).
 - **Color emoji** with a picker. Noto Color Emoji is drawn by a small font
   loader (`src/emoji_cbdt.c`), so no FreeType is needed.
+- **Accounts:** sign in with a name and a password, or create an account.
+  - The password is hashed (Argon2id) on a separate thread, so the window
+    does not freeze, and is never stored.
+  - "Keep me signed in" keeps the keys per server in
+    `~/.config/tcp-chat/logins` (mode 0600); Settings → Connection →
+    Sign out deletes them.
+  - A dropped connection signs in again without asking for the password.
+    A wrong password or signing in somewhere else stops that and returns
+    to the login screen.
 - **End-to-end encrypted private messages:**
   - Click a 🔒 name in the user list.
   - The banner shows the safety number to compare with the other person.
@@ -88,14 +97,17 @@ server, the port (8080) and a name. The app remembers them for next time.
 ## Command line
 
 ```
-tcp-chat-desktop [--connect host port name] [--say text] [--settings] [--emoji] [--dm name]
+tcp-chat-desktop [--connect host port name [--password pw] [--create]] [--say text]
+                 [--settings] [--emoji] [--dm name]
                  [--theme id] [--wallpaper id|image] [--size WxH]
                  [--screenshot out.ppm --wait seconds] [--script file]
 ```
 
 | Option | |
 |---|---|
-| `--connect` | connect on start-up |
+| `--connect` | sign in on start-up (never kept signed in) |
+| `--password` | the account's password, for `--connect` |
+| `--create` | create the account first, for `--connect` |
 | `--say` | send one message once joined |
 | `--settings` | open the settings panel |
 | `--emoji` | open the emoji picker once joined |
@@ -109,13 +121,13 @@ tcp-chat-desktop [--connect host port name] [--say text] [--settings] [--emoji] 
 Most of these exist for automated screenshots, for example:
 
 ```bash
-./build/tcp-chat-desktop --connect 127.0.0.1 8080 demo --say "hello" \
+./build/tcp-chat-desktop --connect 127.0.0.1 8080 demo --password demo1234 --create --say "hello" \
     --theme sunset --wallpaper bubbles --screenshot shot.ppm --wait 2
 magick shot.ppm shot.png
 ```
 
-`TCPCHAT_DESKTOP_SETTINGS`, `TCPCHAT_KNOWN_SERVERS`, `TCPCHAT_KNOWN_PEERS`
-and `TCPCHAT_USER_KEY` point the app at other files. Tests use them to stay
+`TCPCHAT_DESKTOP_SETTINGS`, `TCPCHAT_KNOWN_SERVERS`, `TCPCHAT_KNOWN_PEERS`,
+`TCPCHAT_USER_KEY` and `TCPCHAT_LOGINS` point the app at other files. Tests use them to stay
 away from your real ones.
 
 ## Source

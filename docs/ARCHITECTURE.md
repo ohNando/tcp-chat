@@ -68,8 +68,9 @@ them to the other members.
 
 ### Private messages
 
-The server stores each member's public DM key (`KEY`) and hands it to the
-others (`PEER_KEY`). A `DM` is relayed as an opaque box to the recipient
+The server stores each account's public DM key (with its password-sealed
+private key, which it cannot open) and hands the public key to the others
+(`PEER_KEY`). A `DM` is relayed as an opaque box to the recipient
 and echoed to the sender; the server checks only that the recipient exists
 and has a key, and does not log it.
 
@@ -78,7 +79,7 @@ and has a key, and does not log it.
 ```
 accept ──▶ TCP ───────────────────────────┐
                                           ▼
-accept ──▶ HTTP ──upgrade──▶ WS ──▶ handshake ──▶ NAME ──▶ member ──▶ close
+accept ──▶ HTTP ──upgrade──▶ WS ──▶ handshake ──▶ LOGIN ─▶ member ──▶ close
              │                         │
              └─ GET ─▶ static file     └─ 10 s timeout
 ```
@@ -96,7 +97,7 @@ proper (encrypted) "room full" error.
 | `server.c` | event loop, message handlers, HTTP and WebSocket handling |
 | `conn.c` | one connection: input framer, output buffer, `sendfile` streaming |
 | `room.c` | member table, name lookup, broadcast, user list |
-| `store.c` | message history in SQLite: stable ids, pages of older messages, retention; one commit per loop turn |
+| `store.c` | message history and accounts in SQLite: stable ids, pages of older messages, retention; one commit per loop turn |
 | `framer.c` | cuts a byte stream into length-prefixed records |
 | `bytebuf.c` | bounds-checked big-endian reader/writer |
 | `frame.c` / `message.c` | frame header and typed message codec |
@@ -107,6 +108,8 @@ proper (encrypted) "room full" error.
 | `known_servers.c` | client-side trust on first use (servers, and users' DM keys) |
 | `config.c` | where client files live (`~/.config/tcp-chat`) |
 | `dm.c` | user keys, end-to-end encrypted private messages, safety numbers |
+| `account.c` | keys from a password (Argon2id), sign-in signatures, the sealed DM key backup |
+| `guard.c` | waits after failed sign-ins and the new-account quota, per key, in memory |
 | `http.c` | minimal HTTP request parser |
 | `ws.c` / `sha1.c` | WebSocket upgrade and framing (RFC 6455) |
 | `client.c` | terminal client (single `poll()` loop on stdin + socket) |

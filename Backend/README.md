@@ -40,7 +40,8 @@ Warnings are errors (`-Wall -Wextra -Werror`).
 ```bash
 make run-server
 # or
-./bin/server [-p port] [-w ws_port] [-d web_root] [-m max_clients] [-k key_file]
+./bin/server [-p port] [-w ws_port] [-d web_root] [-m max_clients] [-k key_file] [-A n] [-F n] [-N days]
+./bin/server -R name      # delete an account and exit
 ```
 
 | Option | Default | Meaning |
@@ -54,6 +55,10 @@ make run-server
 | `-s` | `chat.db` | message history database (SQLite), created on first start; `:memory:` keeps it only while the server runs |
 | `-H` | `0` | delete room messages older than this many days; `0` keeps them forever |
 | `-r` | `5` | frames per second one client may send (bursts of 4×); `0` turns flood protection off |
+| `-A` | `5` | new accounts per address per hour; `0` means no limit |
+| `-F` | `5` | failed sign-ins per account before each retry must wait (4× that per address); `0` means no wait |
+| `-N` | `0` | delete accounts that have not signed in for this many days; `0` keeps them forever |
+| `-R` | — | delete the named account from the database and exit, freeing the name |
 
 `make run-server` passes `-d ../Web/dist` automatically if the web client
 has been built (`npm run build` in `Web`).
@@ -71,10 +76,12 @@ them to be sure you are talking to the right server. Keep
 ignored by git). Deleting it gives the server a new identity, and every
 client will then warn that the key changed.
 
-Room messages are kept in `chat.db` (and its `-wal` / `-shm` companions)
-in the directory the server runs in: people who join later see the last 50
-and can scroll back further. Private messages are never stored. Delete the
-file to start with an empty history.
+Room messages and accounts are kept in `chat.db` (and its `-wal` / `-shm`
+companions) in the directory the server runs in: people who join later see
+the last 50 messages and can scroll back further. Private messages are
+never stored, and accounts hold no passwords (see
+[Accounts](../docs/PROTOCOL.md#accounts)). Deleting the file empties the
+history and frees every name.
 
 Stop the server with Ctrl+C; it closes all connections and exits cleanly.
 
@@ -85,7 +92,9 @@ tools/bench.sh                     # standard scenarios, fresh server each
 ./bin/bench -c 200 -r 5 -d 10 -P <server_pid> 127.0.0.1 8080
 ```
 
-`bin/bench` opens many encrypted connections and reports throughput,
+`bin/bench` creates one account per connection, so run its server with
+`-A 0` (and `-s :memory:` to keep the accounts out of `chat.db`);
+`tools/bench.sh` does both. It opens many encrypted connections and reports throughput,
 round-trip latency percentiles and the server's CPU and memory. Results and
 analysis are in [docs/PERFORMANCE.md](../docs/PERFORMANCE.md).
 
@@ -97,7 +106,9 @@ make run-client
 ./bin/client [host] [port]      # defaults: 127.0.0.1 8080
 ```
 
-Type a name, then chat. Commands:
+Type your name. If the account exists, type its password; otherwise the
+client offers to create it and asks for a new password twice (at least 8
+characters; nothing is echoed). Then chat. Commands:
 
 | Command | |
 |---|---|
@@ -113,7 +124,7 @@ Files in `~/.config/tcp-chat/` (each can be overridden for tests):
 | File | Variable | |
 |---|---|---|
 | `known_servers` | `TCPCHAT_KNOWN_SERVERS` | pinned server keys |
-| `user.key` | `TCPCHAT_USER_KEY` | your private-message key, created on first start |
+| `user.key` | `TCPCHAT_USER_KEY` | the private-message key a new account starts with; after that the account's key (unlocked by the password) is used |
 | `known_peers` | `TCPCHAT_KNOWN_PEERS` | other users' DM keys, per server and name |
 
 ## Layout
