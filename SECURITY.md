@@ -32,6 +32,8 @@ Only the latest commit on `main` is supported.
 | HTML / script injection in the web client | React renders all user text as text, never as HTML. |
 | The server operator reading private messages | Private messages are end-to-end encrypted with `crypto_box` between the two users' keys; the server only relays ciphertext and never logs DMs. |
 | The server substituting a user's DM key | Clients show a safety number per conversation that both people can compare, and warn when a known user's key changes. |
+| Someone else using your name | Names belong to password accounts. Sign-ins are signed with a key derived from the password (Argon2id) over the connection's handshake, so the password never reaches the server and a recorded sign-in cannot be replayed. |
+| Guessing passwords through the server | Failed sign-ins per account and per address make each retry wait longer (1 s doubling up to 5 min); new accounts are limited per address per hour. |
 
 ### Out of scope / known limitations
 
@@ -50,14 +52,23 @@ Only the latest commit on `main` is supported.
 - **DM metadata is visible to the server:** who writes to whom and when.
 - **A recorded DM can be replayed by the server.** The sender's timestamp
   inside the box shows when it was really written.
-- **Keys at rest are not password protected.** `user.key` is a plain file
-  (mode 0600); in the browser the key lives in `localStorage`, so browser
-  extensions or other scripts on the same origin could read it.
+- **"Keep me signed in" stores keys, not the password.** The desktop app
+  keeps the sign-in key and the DM key in `~/.config/tcp-chat/logins`
+  (mode 0600), the browser in `localStorage`, where extensions or other
+  scripts on the same origin could read them. Whoever has them can sign in
+  as you and read your DMs until you change devices or sign out, which
+  deletes them. With the option off, nothing is stored.
+- **Account passwords can be guessed offline by the server.** It stores
+  each account's salt, public key and sealed DM key; an operator (or a
+  thief of `chat.db`) can try passwords against them. Argon2id with
+  128 MiB per guess makes that slow, not impossible: use a long password.
+- **A forgotten password cannot be recovered.** There is no reset: the
+  account and its DM key are lost, and the name stays taken until the
+  operator deletes the account (`-R`).
 - **Trust on first use.** The very first connection to a server is not
   protected against a man in the middle unless you compare the fingerprint
   (Settings → Connection in the web and desktop apps, printed by the
   terminal client) with the one the server prints at start-up.
-- **No authentication of users.** Names are not reserved or protected.
 - **Plain HTTP for the web client.** The JavaScript itself is not protected
   in transit; serve it over HTTPS beyond `localhost`.
 - **No `Origin` check** on WebSocket upgrades. There are no cookies or

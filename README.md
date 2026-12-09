@@ -142,8 +142,11 @@ What the encryption protects, and what it does not:
   only relays them, cannot read them and never stores them.
 - The web client is served over plain HTTP. That is fine on `localhost`;
   over a network, put it behind HTTPS.
-- There are no user accounts or passwords: names are first come, first
-  served.
+- Names belong to accounts with a password. The password never leaves
+  your device; it unlocks your private-message key, so a new device reads
+  the same DMs. **A forgotten password cannot be recovered**: the account
+  and its private messages are lost, and only the server's operator can
+  free the name (`-R`).
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report a
 vulnerability.
