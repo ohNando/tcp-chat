@@ -109,6 +109,7 @@ add_library(chat_core STATIC
   ${BACKEND_DIR}/src/config.c
   ${BACKEND_DIR}/src/known_servers.c
   ${BACKEND_DIR}/src/dm.c
+  ${BACKEND_DIR}/src/account.c
 )
 target_include_directories(chat_core PUBLIC ${BACKEND_DIR}/include)
 target_compile_options(chat_core PRIVATE -Wall -Wextra)
@@ -117,7 +118,7 @@ target_link_libraries(chat_core PUBLIC PkgConfig::SODIUM)
 # ---- Application ----------------------------------------------------------
 
 # Networking without any UI, so it can be tested headless.
-add_library(chat_client STATIC src/chat_client.c)
+add_library(chat_client STATIC src/chat_client.c src/saved_login.c)
 target_include_directories(chat_client PUBLIC src)
 target_compile_options(chat_client PRIVATE -Wall -Wextra)
 target_link_libraries(chat_client PUBLIC chat_core)

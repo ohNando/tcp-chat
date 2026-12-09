@@ -13,8 +13,8 @@
 #include "chat_client.h"
 
 /* Every client of the test; all are polled while waiting. */
-static struct ChatClient c, c2, partner, reader, late, c3;
-static struct ChatClient* clients[6];
+static struct ChatClient c, c2, partner, reader, late, c3, d2, d3;
+static struct ChatClient* clients[8];
 static int client_count;
 
 static void start(struct ChatClient* who, const char* key_file) {
@@ -91,6 +91,16 @@ static int hearts(const struct ChatClient* who) {
     return 0;
 }
 
+/* A sign-in with a password; create = register the account. */
+static struct ChatLogin login(const char* name, const char* password, bool create) {
+    struct ChatLogin l;
+    memset(&l, 0, sizeof(l));
+    snprintf(l.name, sizeof(l.name), "%s", name);
+    snprintf(l.password, sizeof(l.password), "%s", password);
+    l.create = create;
+    return l;
+}
+
 static bool same_safety(void) {
     char a[DM_SAFETY_STR_LEN], b[DM_SAFETY_STR_LEN];
     chat_client_safety_with(&c, "partner", a);
@@ -106,11 +116,12 @@ int main(int argc, char** argv) {
     if (sodium_init() < 0) return 1;
     char dir[] = "/tmp/tcpchat_smoke_XXXXXX";
     if (!mkdtemp(dir)) return 1;
-    char known[64], peers[64], key_a[64], key_b[64];
+    char known[64], peers[64], key_a[64], key_b[64], key_c[64];
     snprintf(known, sizeof(known), "%s/known_servers", dir);
     snprintf(peers, sizeof(peers), "%s/known_peers", dir);
     snprintf(key_a, sizeof(key_a), "%s/a.key", dir);
     snprintf(key_b, sizeof(key_b), "%s/b.key", dir);
+    snprintf(key_c, sizeof(key_c), "%s/c.key", dir);
     setenv("TCPCHAT_KNOWN_SERVERS", known, 1);
     /* Never touch the user's real key or pinned peers. */
     setenv("TCPCHAT_KNOWN_PEERS", peers, 1);
@@ -119,25 +130,39 @@ int main(int argc, char** argv) {
     const char* host = argv[1];
     const int port = atoi(argv[2]);
 
+    struct ChatLogin l;
     start(&c, NULL);
-    chat_client_connect(&c, host, port, "desktop");
+    l = login("desktop", "parola123", true);
+    chat_client_connect(&c, host, port, &l);
     EVENTUALLY(c.trust_pending, "unknown server key asks for trust");
     REQUIRE(c.state == CONN_DISCONNECTED, "nothing is sent before the key is trusted");
 
     chat_client_accept_pending_key(&c);
-    EVENTUALLY(c.state == CONN_CHATTING, "joins after trusting");
+    EVENTUALLY(c.state == CONN_CHATTING, "creates an account and joins after trusting");
+    REQUIRE(c.login.have_seed && !c.login.password[0], "keeps the keys to sign in again, not the password");
     EVENTUALLY(c.user_count > 0, "receives the user list");
 
     chat_client_send_text(&c, "merhaba from the desktop app", 0);
     EVENTUALLY(has_line(&c, LINE_CHAT, 1, "merhaba from the desktop app"), "own message comes back from the server");
 
+    /* Accounts: names are taken for good, and need their password. */
     start(&c2, NULL);
-    chat_client_connect(&c2, host, port, "DESKTOP");
-    EVENTUALLY(c2.state == CONN_DISCONNECTED && c2.last_error[0], "second client with a taken name is refused");
+    l = login("DESKTOP", "baska12345", true);
+    chat_client_connect(&c2, host, port, &l);
+    EVENTUALLY(c2.auth_error == ERR_NAME_TAKEN && c2.state == CONN_DISCONNECTED,
+               "an account cannot be created with a taken name");
     printf("    (%s)\n", c2.last_error);
+    l = login("desktop", "yanlis123", false);
+    chat_client_connect(&c2, host, port, &l);
+    EVENTUALLY(c2.auth_error == ERR_WRONG_PASSWORD && c2.state == CONN_DISCONNECTED,
+               "a wrong password is refused");
+    l = login("nobody", "parola123", false);
+    chat_client_connect(&c2, host, port, &l);
+    EVENTUALLY(c2.auth_error == ERR_NO_SUCH_ACCOUNT, "signing in to a missing account is refused");
 
     start(&partner, key_b);
-    chat_client_connect(&partner, host, port, "partner");
+    l = login("partner", "parola456", true);
+    chat_client_connect(&partner, host, port, &l);
     EVENTUALLY(partner.state == CONN_CHATTING, "a second user joins");
     EVENTUALLY(chat_client_can_dm(&c, "partner") && chat_client_can_dm(&partner, "desktop"),
                "both learn each other's private-message key");
@@ -157,7 +182,8 @@ int main(int argc, char** argv) {
     EVENTUALLY(!strcmp(last_text(&c), "bulk 60"), "sixty more messages arrive");
 
     start(&reader, NULL);
-    chat_client_connect(&reader, host, port, "reader");
+    l = login("reader", "parola789", true);
+    chat_client_connect(&reader, host, port, &l);
     EVENTUALLY(reader.state == CONN_CHATTING && reader.has_older == 1, "a newcomer is told that older messages exist");
     REQUIRE(chats(&reader) == 50, "and receives the last 50");
     REQUIRE(chat_client_load_older(&reader), "asks for the page before them");
@@ -180,7 +206,8 @@ int main(int argc, char** argv) {
     EVENTUALLY(hearts(&c) == 2 && hearts(&partner) == 2, "the count goes up on both sides");
 
     start(&late, key_b);
-    chat_client_connect(&late, host, port, "late");
+    l = login("late", "parola000", true);
+    chat_client_connect(&late, host, port, &l);
     EVENTUALLY(late.state == CONN_CHATTING && late.has_older == 1, "a newcomer joins");
     REQUIRE(chat_client_load_older(&late), "and asks for the older page");
     EVENTUALLY(!late.loading_older, "which arrives");
@@ -192,6 +219,30 @@ int main(int argc, char** argv) {
     EVENTUALLY(!chat_client_reactions(&c, first_id) && !chat_client_reactions(&partner, first_id),
                "an empty list removes the reactions everywhere");
     chat_client_quit(&reader);
+
+    /* The same account on another device (another local key file): the
+     * newer sign-in takes over, with the same private-message key. */
+    char safety_before[DM_SAFETY_STR_LEN], safety_after[DM_SAFETY_STR_LEN];
+    chat_client_safety_with(&partner, "desktop", safety_before);
+    start(&d2, key_c);
+    l = login("Desktop", "parola123", false);
+    chat_client_connect(&d2, host, port, &l);
+    EVENTUALLY(d2.state == CONN_CHATTING, "the account signs in on a second device");
+    EVENTUALLY(c.auth_error == ERR_SIGNED_IN_ELSEWHERE && c.state == CONN_DISCONNECTED,
+               "the first device is told it signed in elsewhere");
+    REQUIRE(!memcmp(d2.my_key.pk, c.my_key.pk, DM_KEY_BYTES), "the second device has the same DM key");
+    chat_client_safety_with(&partner, "desktop", safety_after);
+    REQUIRE(!strcmp(safety_before, safety_after), "so the safety number stays the same");
+    chat_client_send_dm(&partner, "desktop", "yeni cihaza");
+    EVENTUALLY(has_line(&d2, LINE_DM, 0, "yeni cihaza"), "and it reads private messages");
+
+    /* "Keep me signed in": the remembered keys sign in without the password. */
+    start(&d3, key_c);
+    l = d2.login;
+    chat_client_quit(&d2);
+    chat_client_connect(&d3, host, port, &l);
+    EVENTUALLY(d3.state == CONN_CHATTING, "remembered keys sign in without the password");
+    chat_client_quit(&d3);
     chat_client_quit(&partner);
 
     chat_client_quit(&c);
@@ -203,7 +254,8 @@ int main(int argc, char** argv) {
     fprintf(f, "%s:%d %064d\n", host, port, 0);
     fclose(f);
     start(&c3, NULL);
-    chat_client_connect(&c3, host, port, "desktop");
+    l = login("desktop", "parola123", false);
+    chat_client_connect(&c3, host, port, &l);
     EVENTUALLY(c3.identity_changed, "changed server key is detected");
     EVENTUALLY(c3.state == CONN_DISCONNECTED, "and the connection is refused");
 
@@ -212,6 +264,7 @@ int main(int argc, char** argv) {
     remove(peers);
     remove(key_a);
     remove(key_b);
+    remove(key_c);
     rmdir(dir);
     printf("  all passed\n");
     return 0;

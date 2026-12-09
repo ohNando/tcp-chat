@@ -10,6 +10,7 @@
 #ifndef CHAT_CLIENT_H
 #define CHAT_CLIENT_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,6 +19,7 @@
 extern "C" {
 #endif
 
+#include "account.h"
 #include "dm.h"
 #include "framer.h"
 #include "identity.h"
@@ -32,7 +34,7 @@ enum ConnState {
     CONN_DISCONNECTED,
     CONN_CONNECTING,   /* TCP connect() in progress */
     CONN_HANDSHAKING,  /* secure channel being set up */
-    CONN_REGISTERING,  /* NAME sent, waiting for WELCOME or ERR */
+    CONN_REGISTERING,  /* signing in: SALT_REQ, the password hash, LOGIN or REGISTER */
     CONN_CHATTING,
 };
 
@@ -77,6 +79,17 @@ struct Typing {
     double until;                 /* monotonic seconds */
 };
 
+/* How to sign in: a password, or the keys remembered from an earlier sign-in
+ * on this device ("keep me signed in"). */
+struct ChatLogin {
+    char name[NAME_MAX_LEN + 1];
+    char password[256];            /* wiped once used */
+    bool create;                   /* register a new account */
+    bool have_seed;                /* auth_seed and dm_sk below are set */
+    uint8_t auth_seed[ACCOUNT_SEED_BYTES];
+    uint8_t dm_sk[DM_KEY_BYTES];
+};
+
 struct ChatClient {
     /* ---- read by the UI ---- */
     enum ConnState state;
@@ -84,6 +97,13 @@ struct ChatClient {
     int port;
     char name[NAME_MAX_LEN + 1];
     char last_error[CHAT_ERROR_MAX];
+    /* Sign-in: the login (after WELCOME it holds the keys to sign in again,
+     * so reconnecting needs no password), and the error code that ended the
+     * last attempt (ERR_WRONG_PASSWORD, ERR_SIGNED_IN_ELSEWHERE ...), 0 if
+     * none: then reconnecting by itself would not help. */
+    struct ChatLogin login;
+    int auth_error;
+    bool signed_in;                /* WELCOME came on this connection */
 
     struct ChatLine* lines;       /* oldest first */
     int line_count;
@@ -137,6 +157,14 @@ struct ChatClient {
     double typing_sent_at;
 
     unsigned char pending_pk[IDENTITY_PK_BYTES];
+
+    /* The password hash runs on its own thread (Argon2id, ~0.1 s). */
+    account_keys_t keys;
+    uint8_t new_salt[ACCOUNT_SALT_BYTES];
+    pthread_t derive_thread;
+    int deriving;                  /* 0 no, 1 running, 2 done (atomic) */
+    int derive_rc;
+    bool registering;              /* the derived keys are for REGISTER */
 };
 
 /* `key_file` overrides where the private-message key lives (NULL or "" =
@@ -144,8 +172,8 @@ struct ChatClient {
 void chat_client_init(struct ChatClient* c, const char* key_file);
 void chat_client_free(struct ChatClient* c);
 
-/* Starts connecting; the name is sent automatically after the handshake. */
-bool chat_client_connect(struct ChatClient* c, const char* host, int port, const char* name);
+/* Starts connecting; signing in follows the handshake by itself. */
+bool chat_client_connect(struct ChatClient* c, const char* host, int port, const struct ChatLogin* login);
 void chat_client_disconnect(struct ChatClient* c);
 void chat_client_poll(struct ChatClient* c);
 /* Says goodbye to the server and disconnects. */

@@ -266,7 +266,15 @@ void chat_client_init(struct ChatClient* c, const char* key_file) {
     if (!c->have_key) add_error(c, "Cannot load the private-message key; DMs are disabled.");
 }
 
+/* Waits for a running password hash (at most a fraction of a second). */
+static void stop_derive(struct ChatClient* c) {
+    if (c->deriving) pthread_join(c->derive_thread, NULL);
+    c->deriving = 0;
+}
+
 static void close_socket(struct ChatClient* c) {
+    stop_derive(c);
+    account_keys_wipe(&c->keys);
     if (c->fd >= 0) close(c->fd);
     c->fd = -1;
     secure_wipe(&c->sec);
@@ -284,6 +292,7 @@ static void close_socket(struct ChatClient* c) {
 
 void chat_client_free(struct ChatClient* c) {
     close_socket(c);
+    sodium_memzero(&c->login, sizeof(c->login));
     framer_free(&c->in);
     user_key_wipe(&c->my_key);
     clear_reactions(c);
@@ -318,10 +327,13 @@ static void fail_errno(struct ChatClient* c, const char* what, int err) {
     fail(c, buf);
 }
 
-bool chat_client_connect(struct ChatClient* c, const char* host, int port, const char* name) {
+bool chat_client_connect(struct ChatClient* c, const char* host, int port, const struct ChatLogin* login) {
     chat_client_disconnect(c);
     if (c->host != host) COPY(c->host, host);
-    if (c->name != name) COPY(c->name, name);
+    if (&c->login != login) c->login = *login;
+    COPY(c->name, c->login.name);
+    c->auth_error = 0;
+    c->signed_in = false;
     c->port = port;
     snprintf(c->hostport, sizeof(c->hostport), "%s:%d", c->host, port);
     c->last_error[0] = '\0';
@@ -402,6 +414,7 @@ static void finish_connect(struct ChatClient* c) {
 }
 
 static void handle_record(struct ChatClient* c, const uint8_t* body, size_t len);
+static void derive_done(struct ChatClient* c);
 
 static void read_socket(struct ChatClient* c) {
     size_t avail;
@@ -446,6 +459,9 @@ void chat_client_poll(struct ChatClient* c) {
     struct pollfd p = { c->fd, POLLIN, 0 };
     if (c->state == CONN_CONNECTING || c->out_off < c->out_len) p.events |= POLLOUT;
     if (poll(&p, 1, 0) < 0) return; /* zero timeout: never blocks the UI */
+
+    if (__atomic_load_n(&c->deriving, __ATOMIC_ACQUIRE) == 2) derive_done(c);
+    if (c->fd < 0) return;
 
     if (c->state == CONN_CONNECTING) {
         if (p.revents & (POLLOUT | POLLERR | POLLHUP))
@@ -518,7 +534,7 @@ void chat_client_accept_pending_key(struct ChatClient* c) {
         fail(c, buf);
         return;
     }
-    chat_client_connect(c, c->host, c->port, c->name);
+    chat_client_connect(c, c->host, c->port, &c->login);
 }
 
 void chat_client_reject_pending_key(struct ChatClient* c) {
@@ -547,8 +563,9 @@ static void handle_record(struct ChatClient* c, const uint8_t* body, size_t len)
     }
     if (r == SECURE_NONE) {
         if (c->state == CONN_HANDSHAKING && secure_established(&c->sec)) {
+            /* Signing in starts with the account's salt (account.h). */
             c->state = CONN_REGISTERING;
-            message_init(c->scratch, FT_NAME);
+            message_init(c->scratch, FT_SALT_REQ);
             COPY(c->scratch->name, c->name);
             send_message(c, c->scratch, false);
         }
@@ -662,19 +679,124 @@ static void on_dm(struct ChatClient* c, const message_t* m) {
     add_line(c, LINE_DM, text, m->name, m->timestamp, own, m->to);
 }
 
+/* ------------------------------------------------------------------ */
+/* Signing in                                                          */
+/* ------------------------------------------------------------------ */
+
+/* Ends a sign-in attempt that cannot work as it is. */
+static void auth_fail(struct ChatClient* c, int code, const char* why) {
+    c->auth_error = code;
+    fail(c, why);
+}
+
+static void* derive_main(void* arg) {
+    struct ChatClient* c = arg;
+    c->derive_rc = account_derive(c->login.password, c->new_salt, &c->keys);
+    __atomic_store_n(&c->deriving, 2, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void send_login(struct ChatClient* c) {
+    message_init(c->scratch, FT_LOGIN);
+    COPY(c->scratch->name, c->name);
+    account_sign(&c->keys, c->sec.binding, c->name, c->scratch->sig);
+    send_message(c, c->scratch, false);
+}
+
+/* A new account: our DM key goes to the server sealed with the password. */
+static void send_register(struct ChatClient* c) {
+    message_t* m = c->scratch;
+    message_init(m, FT_REGISTER);
+    COPY(m->name, c->name);
+    memcpy(m->salt, c->new_salt, SALT_LEN);
+    memcpy(m->auth_pk, c->keys.auth_pk, AUTH_PK_LEN);
+    memcpy(m->key, c->my_key.pk, DM_KEY_BYTES);
+    uint8_t nonce[ACCOUNT_NONCE_BYTES];
+    randombytes_buf(nonce, sizeof(nonce));
+    account_backup_seal(c->keys.backup_key, c->my_key.sk, nonce, m->backup);
+    account_sign(&c->keys, c->sec.binding, c->name, m->sig);
+    send_message(c, m, false);
+}
+
+/* The account exists (salt) or not: sign in, or register. */
+static void on_salt(struct ChatClient* c, const message_t* m) {
+    if (c->state != CONN_REGISTERING || c->deriving) return;
+    if (c->login.have_seed) { /* remembered: no password hash needed */
+        if (!m->found) {
+            auth_fail(c, ERR_NO_SUCH_ACCOUNT, "This account does not exist any more.");
+            return;
+        }
+        account_keys_from_seed(c->login.auth_seed, &c->keys);
+        send_login(c);
+        return;
+    }
+    if (m->found && c->login.create) {
+        auth_fail(c, ERR_NAME_TAKEN, "That name is taken. Sign in if it is yours, or pick another.");
+        return;
+    }
+    if (!m->found && !c->login.create) {
+        auth_fail(c, ERR_NO_SUCH_ACCOUNT, "There is no account with that name.");
+        return;
+    }
+    c->registering = !m->found;
+    if (m->found) memcpy(c->new_salt, m->salt, SALT_LEN);
+    else randombytes_buf(c->new_salt, SALT_LEN);
+    c->deriving = 1;
+    if (pthread_create(&c->derive_thread, NULL, derive_main, c) != 0) {
+        c->deriving = 0;
+        auth_fail(c, ERR_PROTOCOL, "Cannot check the password.");
+    }
+}
+
+/* The password hash is done: send LOGIN or REGISTER. */
+static void derive_done(struct ChatClient* c) {
+    pthread_join(c->derive_thread, NULL);
+    c->deriving = 0;
+    sodium_memzero(c->login.password, sizeof(c->login.password));
+    if (c->derive_rc < 0) {
+        auth_fail(c, ERR_PROTOCOL, "Not enough memory to check the password.");
+        return;
+    }
+    if (c->registering) send_register(c);
+    else send_login(c);
+}
+
+/* Our DM key, from the account: the same on every device. */
+static void on_account_key(struct ChatClient* c, const message_t* m) {
+    if (c->login.have_seed) { /* remembered on this device already */
+        memcpy(c->my_key.sk, c->login.dm_sk, DM_KEY_BYTES);
+        crypto_scalarmult_base(c->my_key.pk, c->my_key.sk);
+        c->have_key = true;
+        return;
+    }
+    if (account_backup_open(c->keys.backup_key, m->backup, &c->my_key) < 0) {
+        add_error(c, "Could not open your private-message key.");
+        return;
+    }
+    c->have_key = true;
+}
+
 static void handle_message(struct ChatClient* c, const message_t* m) {
     char buf[NAME_MAX_LEN + 32];
     switch (m->type) {
+        case FT_SALT:
+            on_salt(c, m);
+            break;
+        case FT_ACCOUNT_KEY:
+            on_account_key(c, m);
+            break;
         case FT_WELCOME:
             c->state = CONN_CHATTING;
             c->last_error[0] = '\0';
+            /* From now on the keys sign in again, no password needed. */
+            c->signed_in = true;
+            c->login.have_seed = true;
+            memcpy(c->login.auth_seed, c->keys.auth_seed, ACCOUNT_SEED_BYTES);
+            memcpy(c->login.dm_sk, c->my_key.sk, DM_KEY_BYTES);
+            sodium_memzero(c->login.password, sizeof(c->login.password));
+            c->login.create = false;
+            account_keys_wipe(&c->keys);
             add_system(c, m->text);
-            if (c->have_key) {
-                static message_t key;
-                message_init(&key, FT_KEY);
-                memcpy(key.key, c->my_key.pk, DM_KEY_BYTES);
-                send_message(c, &key, false);
-            }
             break;
         case FT_PEER_KEY:
             on_peer_key(c, m);
@@ -721,8 +843,12 @@ static void handle_message(struct ChatClient* c, const message_t* m) {
         case FT_ERR:
             COPY(c->last_error, m->text);
             add_error(c, m->text);
-            /* A rejected NAME ends this attempt; the user picks another one. */
-            if (c->state == CONN_REGISTERING) chat_client_disconnect(c);
+            /* A refused sign-in ends this attempt (trying again by itself
+             * would not help), and so does a newer sign-in elsewhere. */
+            if (c->state == CONN_REGISTERING || m->code == ERR_SIGNED_IN_ELSEWHERE) {
+                c->auth_error = m->code ? m->code : ERR_PROTOCOL;
+                chat_client_disconnect(c);
+            }
             break;
         default:
             break;
