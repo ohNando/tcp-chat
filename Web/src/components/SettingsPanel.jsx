@@ -154,23 +154,39 @@ function Notifications({ settings, update }) {
   )
 }
 
-function Connection({ fingerprint }) {
-  if (!fingerprint) return null
+function Connection({ me, fingerprint, onSignOut }) {
+  if (!me && !fingerprint) return null
   return (
     <section>
       <h3>Connection</h3>
-      <p className="setting-label">Server fingerprint</p>
-      <code className="fingerprint">{fingerprint}</code>
-      <p className="note">
-        Remembered the first time you connected. If it ever changes, TCP Chat
-        warns you and does not connect.
-      </p>
+      {me && (
+        <>
+          <div className="setting-row">
+            <span className="account-name">Signed in as {me}</span>
+            <button type="button" className="link" onClick={onSignOut}>Sign out</button>
+          </div>
+          <p className="note">
+            Signing out forgets your sign-in on this device. Your account and
+            messages stay.
+          </p>
+        </>
+      )}
+      {fingerprint && (
+        <>
+          <p className="setting-label">Server fingerprint</p>
+          <code className="fingerprint">{fingerprint}</code>
+          <p className="note">
+            Remembered the first time you connected. If it ever changes, TCP Chat
+            warns you and does not connect.
+          </p>
+        </>
+      )}
     </section>
   )
 }
 
 export default function SettingsPanel({ settings, update, palette, customWallpaper, setCustomWallpaper,
-                                        serverFingerprint, onClose }) {
+                                        serverFingerprint, me, onSignOut, onClose }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -228,7 +244,8 @@ export default function SettingsPanel({ settings, update, palette, customWallpap
         </section>
 
         <Notifications settings={settings} update={update} />
-        <Connection fingerprint={serverFingerprint} />
+        <Connection me={me} fingerprint={serverFingerprint}
+                    onSignOut={() => { onSignOut(); onClose() }} />
       </aside>
     </div>
   )

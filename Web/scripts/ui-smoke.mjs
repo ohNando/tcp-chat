@@ -1,5 +1,6 @@
 // Browser smoke test: the real C server serves the built web client, and
-// headless Firefox loads it, joins the chat and sends a message.
+// headless Firefox loads it, creates an account, chats, signs out and signs
+// in again.
 //
 //   npm run build && npm run ui
 //   SCREENSHOT=chat.png npm run ui     # also save a screenshot
@@ -26,8 +27,10 @@ if (!existsSync(join(DIST, 'index.html'))) {
 }
 
 const work = mkdtempSync(join(tmpdir(), 'tcpchat-ui-'))
-// A high rate limit: the test sends 60 messages in a row.
-const server = spawn(SERVER, ['-p', String(WS_PORT + 1000), '-w', String(WS_PORT), '-d', DIST, '-r', '100'],
+// A high rate limit: the test sends 60 messages in a row. No account quota and
+// no database file: the accounts the test creates live as long as the server.
+const server = spawn(SERVER, ['-p', String(WS_PORT + 1000), '-w', String(WS_PORT), '-d', DIST, '-r', '100',
+                              '-A', '0', '-s', ':memory:'],
                      { cwd: work })
 let log = ''
 server.stdout.on('data', (d) => { log += d })
@@ -46,6 +49,41 @@ const step = async (name, fn) => {
   }
 }
 
+const textOf = (sel) => `(document.querySelector('${sel}')?.textContent ?? '')`
+
+// The login screen.
+const NAME = '.login-screen [name=username]'
+const PASSWORD = '.login-screen [name=password]'
+const REPEAT = '.login-screen [name=repeat]'
+const REMEMBER = '.login-screen input.toggle'
+const SUBMIT = '.login-screen button[type=submit]'
+const MODE = '.login-screen button.link'
+const SECRET = 'correct horse battery'
+
+// Creates the account (or signs in) on the login screen of `page` and waits
+// until the chat is online. "Keep me signed in" is off unless asked for: the
+// tabs share localStorage, and a remembered account would sign itself in
+// again in the next tab and push this one out.
+async function signIn(page, name, { create = false, remember = false } = {}) {
+  // The form is locked until the secure connection is up, and a click on a
+  // locked control does nothing: wait until it is open.
+  await page.waitFor(`document.querySelector('${NAME}')?.disabled === false`)
+  if (await page.eval(`!!document.querySelector('${REPEAT}')`) !== create) await page.click(MODE)
+  await page.type(NAME, name)
+  await page.type(PASSWORD, SECRET)
+  if (create) {
+    await page.waitFor(`!!document.querySelector('${REPEAT}')`)
+    await page.type(REPEAT, SECRET)
+  }
+  assert.equal(await page.eval(`document.querySelector('${REMEMBER}').checked`), true, 'on by default')
+  if (!remember) await page.click(REMEMBER)
+  // A click on a disabled button does nothing, so wait for the form to be valid.
+  await page.waitFor(`!document.querySelector('${SUBMIT}').disabled`)
+  await page.click(SUBMIT)
+  // Deriving the keys (Argon2id) takes a moment, longer on a slow machine.
+  await page.waitFor(`${textOf('.status')}.includes('Online')`, 20000)
+}
+
 await step('page loads and completes the secure handshake', async () => {
   await ff.goto(`http://127.0.0.1:${WS_PORT}/`)
   await ff.waitFor(`document.querySelector('.status')?.textContent.includes('Secure connection')`)
@@ -55,10 +93,32 @@ await step('the large libsodium bundle was served compressed', async () => {
   assert.match(log, /GET \/assets\/libsodium[^ ]*\.js 200 \(\d+ bytes, (br|gzip)\)/)
 })
 
-await step('joins the chat with a Turkish name', async () => {
-  await ff.type('.login-screen input', 'Ayşe')
-  await ff.click('.login-screen button[type=submit]')
-  await ff.waitFor(`document.querySelector('.status')?.textContent.includes('Online')`)
+await step('the form checks the password before asking the server', async () => {
+  const state = (sel) => ff.eval(`(() => { const e = document.querySelector('${sel}')
+    return e ? [e.textContent, e.disabled].join('|') : null })()`)
+  assert.equal(await state(SUBMIT), 'Sign in|true', 'nothing typed yet')
+  await ff.type(NAME, 'Ayşe')
+  await ff.type(PASSWORD, 'short')
+  await ff.waitFor(`!document.querySelector('${SUBMIT}').disabled`)
+
+  await ff.click(MODE)
+  await ff.waitFor(`!!document.querySelector('${REPEAT}')`)
+  assert.equal(await state(SUBMIT), 'Create account|true')
+  assert.equal(await ff.eval(textOf('.login-screen .error')), 'Use at least 8 characters for the password.')
+
+  await ff.type(PASSWORD, SECRET)
+  await ff.type(REPEAT, SECRET + '!')
+  await ff.waitFor(`${textOf('.login-screen .error')} === 'The passwords differ.'`)
+  assert.equal(await state(SUBMIT), 'Create account|true')
+
+  await ff.click(MODE) // back to signing in: no repeat field, no error
+  await ff.waitFor(`!document.querySelector('${REPEAT}')`)
+  assert.equal(await state(SUBMIT), 'Sign in|false')
+  assert.equal(await ff.eval(`!!document.querySelector('.login-screen .error')`), false)
+})
+
+await step('creates an account with a Turkish name and joins the chat', async () => {
+  await signIn(ff, 'Ayşe', { create: true })
   assert.equal(await ff.eval(`document.querySelector('.user-list .user-name')?.textContent`), 'Ayşe (you)')
 })
 
@@ -81,15 +141,12 @@ await step('message formatting is rendered, links open safely', async () => {
   assert.equal(link, 'https://example.com/a _blank noopener noreferrer')
 })
 
-const textOf = (sel) => `(document.querySelector('${sel}')?.textContent ?? '')`
 let other
 await step('a second tab sees "is typing" while the first one types', async () => {
   other = await ff.newPage()
   await other.goto(`http://127.0.0.1:${WS_PORT}/`)
   await other.waitFor(`${textOf('.status')}.includes('Secure connection')`)
-  await other.type('.login-screen input', 'Mehmet')
-  await other.click('.login-screen button[type=submit]')
-  await other.waitFor(`${textOf('.status')}.includes('Online')`)
+  await signIn(other, 'Mehmet', { create: true })
 
   await ff.type('.input-form input', 'yazıyorum')
   await other.waitFor(`${textOf('.typing')}.includes('Ayşe is typing')`)
@@ -182,8 +239,7 @@ await step('scrolling to the top loads older messages', async () => {
   await ff.waitFor(`[...document.querySelectorAll('.bubble-text')].some(e => e.textContent === 'yığın 60')`)
 
   await other.waitFor(`${textOf('.status')}.includes('Secure connection')`)
-  await other.type('.login-screen input', 'Mehmet')
-  await other.click('.login-screen button[type=submit]')
+  await signIn(other, 'Mehmet') // the account exists since the reload
   await other.waitFor(`${textOf('.history-top')}.includes('Load earlier messages')`)
   const bubbles = `document.querySelectorAll('.bubble').length`
   assert.equal(await other.eval(bubbles), 50)
@@ -217,6 +273,38 @@ await step('a reply quotes its message and reactions reach both tabs', async () 
   // Clicking her own chip takes it back.
   await ff.eval(`(${reply}.querySelector('.reaction').click(), true)`)
   await other.waitFor(`!${reply}.querySelector('.reaction')`)
+})
+
+await step('Sign out in the settings returns to the login screen', async () => {
+  await ff.click('.settings-button')
+  await ff.waitFor(`!!document.querySelector('.settings-panel')`)
+  assert.match(await ff.eval(textOf('.settings-panel')), /Signed in as Ayşe/)
+  await ff.eval(`([...document.querySelectorAll('.settings-panel button.link')]
+    .find(b => b.textContent === 'Sign out').click(), true)`)
+  await ff.waitFor(`!document.querySelector('.settings-panel') && !!document.querySelector('${NAME}')`)
+  assert.equal(await ff.eval(`!!document.querySelector('.user-list')`), false)
+  await ff.waitFor(`${textOf('.status')}.includes('Secure connection')`)
+})
+
+await step('a wrong password is refused with the server\'s message', async () => {
+  await ff.type(NAME, 'Ayşe')
+  await ff.type(PASSWORD, 'not the password')
+  await ff.waitFor(`!document.querySelector('${SUBMIT}').disabled`)
+  await ff.click(SUBMIT)
+  await ff.waitFor(`${textOf('.login-screen .error')}.includes('Wrong name or password')`)
+  assert.equal(await ff.eval(`document.querySelector('${PASSWORD}').value`), '', 'the password field is cleared')
+  assert.equal(await ff.eval(`!!document.querySelector('.user-list')`), false)
+})
+
+await step('signing in again with the password works, and a reload keeps the sign-in', async () => {
+  await ff.waitFor(`${textOf('.status')}.includes('Secure connection')`)
+  await signIn(ff, 'Ayşe', { remember: true })
+  assert.equal(await ff.eval(`document.querySelector('.user-list .user-name')?.textContent`), 'Ayşe (you)')
+
+  // Remembered: the page signs in by itself, without the password.
+  await ff.goto(`http://127.0.0.1:${WS_PORT}/`)
+  await ff.waitFor(`${textOf('.status')}.includes('Online')`, 20000)
+  assert.match(await ff.eval(textOf('.status')), /signed in as Ayşe/)
 })
 
 await ff.close()

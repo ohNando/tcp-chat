@@ -281,12 +281,27 @@ input.toggle:checked {
   background: var(--accent);
 }
 
+input.toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 input.toggle:checked::after {
   transform: translateX(18px);
 }
 
 .settings-panel .setting-label {
   margin-bottom: 4px;
+}
+
+/* The fingerprint comes after the account's note. */
+.settings-panel .note + .setting-label {
+  margin-top: 12px;
+}
+
+.account-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .settings-panel .fingerprint {

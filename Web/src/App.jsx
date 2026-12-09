@@ -17,7 +17,7 @@ import './App.css'
 const STATUS_TEXT = {
   [Status.CONNECTING]: 'Connecting securely…',
   [Status.READY]: 'Secure connection established',
-  [Status.REGISTERING]: 'Joining…',
+  [Status.SIGNING_IN]: 'Signing in…',
   [Status.CHATTING]: 'Online',
   [Status.DISCONNECTED]: 'Disconnected',
   [Status.UNTRUSTED]: 'Server identity changed',
@@ -63,30 +63,102 @@ function SettingsButton({ onClick }) {
   )
 }
 
-function LoginScreen({ status, error, onLogin, onOpenSettings }) {
+// The server does not check the length of a password, every client does.
+// Counted in UTF-8 bytes, like the desktop app.
+const PASSWORD_MIN = 8
+const byteLength = (text) => new TextEncoder().encode(text).length
+
+function LoginScreen({ status, error, autoSignIn, onLogin, onClearError, onOpenSettings }) {
+  const [create, setCreate] = useState(false) // creating an account, or signing in
   const [name, setName] = useState('')
-  const canJoin = status === Status.READY && name.trim().length >= 2
+  const [password, setPassword] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [remember, setRemember] = useState(true)
+  const nameInput = useRef(null)
+  const passwordInput = useRef(null)
+
+  // Locked until the secure connection is up, and again while signing in.
+  const signingIn = autoSignIn || status === Status.SIGNING_IN
+  const locked = autoSignIn || status !== Status.READY
+  const valid = name.trim().length >= 2 && password.length > 0 &&
+    (!create || (byteLength(password) >= PASSWORD_MIN && password === repeat))
+  const canSubmit = !locked && valid
+
+  // What is wrong with the form, before asking the server.
+  const problem = create && password && byteLength(password) < PASSWORD_MIN
+    ? `Use at least ${PASSWORD_MIN} characters for the password.`
+    : create && repeat && password !== repeat ? 'The passwords differ.' : null
+  const message = problem ?? (signingIn ? null : error)
+
+  // A locked input cannot have the focus: give it when the form opens (to the
+  // password after a failed attempt, the name is still there).
+  useEffect(() => {
+    if (locked) return
+    const field = nameInput.current.value ? passwordInput : nameInput
+    field.current.focus()
+  }, [locked])
 
   const submit = (e) => {
     e.preventDefault()
-    if (canJoin) onLogin(name.trim())
+    if (!canSubmit) return
+    onLogin({ name: name.trim(), password, create, remember })
+    setPassword('')
+    setRepeat('')
+  }
+
+  const switchMode = () => {
+    setCreate(!create)
+    setRepeat('')
+    onClearError()
   }
 
   return (
-    <form className="login-screen" onSubmit={submit}>
+    <form className={`login-screen${signingIn ? ' signing-in' : ''}`} onSubmit={submit}>
       <div className="login-corner"><SettingsButton onClick={onOpenSettings} /></div>
       <h2>TCP Chat</h2>
-      <p className={`status status-${status}`}>{STATUS_TEXT[status]}</p>
+      <p className={`status status-${status}`}>{STATUS_TEXT[autoSignIn ? Status.SIGNING_IN : status]}</p>
       <input
         type="text"
+        name="username"
+        ref={nameInput}
         value={name}
         maxLength={NAME_MAX_LEN}
         onChange={(e) => setName(e.target.value)}
         placeholder="Your name"
-        autoFocus
+        autoComplete="username"
+        disabled={locked}
       />
-      <button type="submit" disabled={!canJoin}>Join chat</button>
-      {error && <p className="error">{error}</p>}
+      <input
+        type="password"
+        name="password"
+        ref={passwordInput}
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        placeholder="Password"
+        autoComplete={create ? 'new-password' : 'current-password'}
+        disabled={locked}
+      />
+      {create && (
+        <input
+          type="password"
+          name="repeat"
+          value={repeat}
+          onChange={(e) => setRepeat(e.target.value)}
+          placeholder="Repeat the password"
+          autoComplete="new-password"
+          disabled={locked}
+        />
+      )}
+      <label className="remember-row">
+        <input type="checkbox" className="toggle" checked={remember} disabled={locked}
+               onChange={(e) => setRemember(e.target.checked)} />
+        <span>Keep me signed in</span>
+      </label>
+      <button type="submit" disabled={!canSubmit}>{create ? 'Create account' : 'Sign in'}</button>
+      <button type="button" className="link" disabled={locked} onClick={switchMode}>
+        {create ? 'I already have an account' : 'Create an account'}
+      </button>
+      {message && <p className="error">{message}</p>}
     </form>
   )
 }
@@ -477,7 +549,8 @@ export default function App() {
   const panel = settingsOpen && (
     <SettingsPanel settings={look.settings} update={look.update} palette={look.palette}
                    customWallpaper={look.customWallpaper} setCustomWallpaper={look.setCustomWallpaper}
-                   serverFingerprint={chat.serverFingerprint} onClose={() => setSettingsOpen(false)} />
+                   serverFingerprint={chat.serverFingerprint} me={chat.me} onSignOut={chat.signOut}
+                   onClose={() => setSettingsOpen(false)} />
   )
 
   if (chat.status === Status.UNTRUSTED) {
@@ -488,7 +561,7 @@ export default function App() {
   }
 
   // Stay on the chat screen while a dropped connection is being restored.
-  const inRoom = Boolean(chat.me) && chat.status !== Status.READY
+  const inRoom = Boolean(chat.me) && chat.status !== Status.READY && !chat.autoSignIn
 
   return (
     <>
@@ -502,8 +575,8 @@ export default function App() {
                                loadOlder: chat.loadOlder }}
                     reactions={chat.reactions} onReact={chat.react} />
       ) : (
-        <LoginScreen status={chat.status} error={chat.error}
-                     onLogin={chat.login} onOpenSettings={openSettings} />
+        <LoginScreen status={chat.status} error={chat.error} autoSignIn={chat.autoSignIn}
+                     onLogin={chat.login} onClearError={chat.clearError} onOpenSettings={openSettings} />
       )}
       {panel}
     </>
