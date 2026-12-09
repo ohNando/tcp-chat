@@ -386,7 +386,7 @@ static void handle_message(conn_t* c, const message_t* m) {
 
     /* Before NAME only a few frames make sense. */
     if (!c->registered && m->type != FT_SALT_REQ && m->type != FT_LOGIN && m->type != FT_REGISTER &&
-        m->type != FT_PING && m->type != FT_QUIT) {
+        m->type != FT_PING && m->type != FT_PONG && m->type != FT_QUIT) {
         send_error(c, ERR_NOT_REGISTERED, "Sign in first.");
         return;
     }
