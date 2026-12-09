@@ -242,6 +242,7 @@ static void sign_out(struct App* app) {
     chat_client_quit(&app->client);
     sodium_memzero(&app->client.login, sizeof(app->client.login));
     app->joined = false;
+    app->tried = false; /* signing out is not a lost connection */
     app->reconnect_at = 0;
     app->reconnect_attempt = 0;
     app->settings_ui.open = false;
