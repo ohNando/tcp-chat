@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import sodiumModule from 'libsodium-wrappers-sumo'
 
-import { seal, open, sealWithNonce, safetyNumber, textValid, loadOrCreateUserKey, DmError } from './dm.js'
+import { seal, open, sealWithNonce, safetyNumber, textValid, storedUserKey, forgetStoredUserKey, DmError } from './dm.js'
 
 await sodiumModule.ready
 const sodium = sodiumModule
@@ -38,10 +38,22 @@ test('text rules match the server', () => {
   assert.throws(() => seal(sodium, ali.privateKey, veli.publicKey, 1, 'a\nb'), DmError)
 })
 
-test('user key is created once and then reused', () => {
+test('the pre-accounts browser key is only read and forgotten, never created', () => {
   const data = new Map()
-  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) }
-  const a = loadOrCreateUserKey(sodium, storage)
-  const b = loadOrCreateUserKey(sodium, storage)
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) }
+  assert.equal(storedUserKey(sodium, storage), null)
+  assert.equal(data.size, 0, 'nothing is stored just by looking')
+
+  data.set('tcpchat.user_key', sodium.to_base64(new Uint8Array(32).fill(7)))
+  const a = storedUserKey(sodium, storage)
+  const b = storedUserKey(sodium, storage)
   assert.deepEqual([...a.publicKey], [...b.publicKey])
+  assert.deepEqual([...a.publicKey], [...sodium.crypto_scalarmult_base(a.privateKey)])
+
+  forgetStoredUserKey(storage)
+  assert.equal(data.size, 0)
+  assert.equal(storedUserKey(sodium, storage), null)
+
+  data.set('tcpchat.user_key', 'not a seed')
+  assert.equal(storedUserKey(sodium, storage), null)
 })

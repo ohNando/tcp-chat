@@ -5,8 +5,11 @@
 //   ver u8 | type u8 | flags u8 | reserved u8 | seq u32 | payload len u32
 // Strings are u16 length + UTF-8 bytes.
 
-// 2: CHAT carries a message id; HISTORY_REQ / HISTORY_END added.
-export const FRAME_VERSION = 2
+// 2: CHAT carries a message id and a reply; HISTORY_REQ / HISTORY_END,
+// REACT / REACTIONS added. 3: accounts (SALT_REQ, SALT, REGISTER, LOGIN
+// instead of NAME, ACCOUNT_KEY); KEY is gone, the DM key comes with the
+// account.
+export const FRAME_VERSION = 3
 export const FRAME_HEADER_SIZE = 12
 export const FRAME_MAX_PAYLOAD = 64 * 1024
 
@@ -16,22 +19,29 @@ export const USERS_MAX = 256
 
 export const DM_KEY_BYTES = 32
 export const DM_NONCE_BYTES = 24
+// Accounts (Backend SALT_LEN, AUTH_PK_LEN, SIG_LEN, BACKUP_LEN).
+export const SALT_LEN = 16
+export const AUTH_PK_LEN = 32
+export const SIG_LEN = 64
+export const BACKUP_LEN = 72
 // Poly1305 tag (16) + plaintext (u64 sent_at + str text)
 export const DM_BOX_MAX = 16 + 8 + 2 + TEXT_MAX_LEN
 
 export const FT = Object.freeze({
   // client -> server
-  NAME: 0x01,
+  LOGIN: 0x01, // was NAME in version 2
   MSG: 0x02,
   USERS_REQ: 0x03,
   QUIT: 0x04,
   PING: 0x05,
   PONG: 0x06,
   TYPING: 0x07,
-  KEY: 0x08,
+  // 0x08 was KEY in version 2
   DM: 0x09,
   HISTORY_REQ: 0x0a,
   REACT: 0x0b,
+  SALT_REQ: 0x0c,
+  REGISTER: 0x0d,
   // server -> client
   WELCOME: 0x81,
   CHAT: 0x82,
@@ -44,6 +54,8 @@ export const FT = Object.freeze({
   DM_RECV: 0x89,
   HISTORY_END: 0x8a,
   REACTIONS: 0x8b,
+  SALT: 0x8c,
+  ACCOUNT_KEY: 0x8d,
 })
 
 // Frame flags (header byte 2). Unknown flags are ignored.
@@ -75,6 +87,11 @@ export const ERR = Object.freeze({
   RATE_LIMITED: 10,
   NO_SUCH_MESSAGE: 11,
   REACTION_INVALID: 12,
+  NO_SUCH_ACCOUNT: 13, // LOGIN for a name nobody registered
+  WRONG_PASSWORD: 14, // the login signature does not check out
+  SLOW_DOWN: 15, // too many failed logins: wait and retry
+  SIGNED_IN_ELSEWHERE: 16, // a newer login of the same account took over
+  ACCOUNT_LIMIT: 17, // too many new accounts from this address
 })
 
 const KNOWN_TYPES = new Set(Object.values(FT))
@@ -189,12 +206,33 @@ function readBox(r, m) {
 
 function writePayload(w, m) {
   switch (m.type) {
-    case FT.NAME:
+    case FT.SALT_REQ:
     case FT.JOIN:
     case FT.LEAVE:
       w.str(m.name, NAME_MAX_LEN)
       break
+    case FT.SALT:
+      w.str(m.name, NAME_MAX_LEN)
+      w.u8(m.found ? 1 : 0)
+      w.raw(fixed(m.salt, SALT_LEN, 'salt'))
+      break
+    case FT.REGISTER:
+      w.str(m.name, NAME_MAX_LEN)
+      w.raw(fixed(m.salt, SALT_LEN, 'salt'))
+      w.raw(fixed(m.authPk, AUTH_PK_LEN, 'authPk'))
+      w.raw(fixed(m.key, DM_KEY_BYTES, 'key'))
+      w.raw(fixed(m.backup, BACKUP_LEN, 'backup'))
+      w.raw(fixed(m.sig, SIG_LEN, 'sig'))
+      break
+    case FT.LOGIN:
+      w.str(m.name, NAME_MAX_LEN)
+      w.raw(fixed(m.sig, SIG_LEN, 'sig'))
+      break
+    case FT.ACCOUNT_KEY:
+      w.raw(fixed(m.backup, BACKUP_LEN, 'backup'))
+      break
     case FT.WELCOME:
+      w.str(m.name, NAME_MAX_LEN)
       w.str(m.text, TEXT_MAX_LEN)
       break
     case FT.MSG:
@@ -243,9 +281,6 @@ function writePayload(w, m) {
       w.str(m.name, NAME_MAX_LEN)
       w.u8(m.active ? 1 : 0)
       break
-    case FT.KEY:
-      w.raw(fixed(m.key, DM_KEY_BYTES, 'key'))
-      break
     case FT.PEER_KEY:
       w.str(m.name, NAME_MAX_LEN)
       w.raw(fixed(m.key, DM_KEY_BYTES, 'key'))
@@ -280,12 +315,33 @@ function writePayload(w, m) {
 function readPayload(r, type) {
   const m = { type }
   switch (type) {
-    case FT.NAME:
+    case FT.SALT_REQ:
     case FT.JOIN:
     case FT.LEAVE:
       m.name = r.str(NAME_MAX_LEN)
       break
+    case FT.SALT:
+      m.name = r.str(NAME_MAX_LEN)
+      m.found = r.u8() !== 0
+      m.salt = r.raw(SALT_LEN)
+      break
+    case FT.REGISTER:
+      m.name = r.str(NAME_MAX_LEN)
+      m.salt = r.raw(SALT_LEN)
+      m.authPk = r.raw(AUTH_PK_LEN)
+      m.key = r.raw(DM_KEY_BYTES)
+      m.backup = r.raw(BACKUP_LEN)
+      m.sig = r.raw(SIG_LEN)
+      break
+    case FT.LOGIN:
+      m.name = r.str(NAME_MAX_LEN)
+      m.sig = r.raw(SIG_LEN)
+      break
+    case FT.ACCOUNT_KEY:
+      m.backup = r.raw(BACKUP_LEN)
+      break
     case FT.WELCOME:
+      m.name = r.str(NAME_MAX_LEN)
       m.text = r.str(TEXT_MAX_LEN)
       break
     case FT.MSG:
@@ -339,9 +395,6 @@ function readPayload(r, type) {
     case FT.USER_TYPING:
       m.name = r.str(NAME_MAX_LEN)
       m.active = r.u8() !== 0
-      break
-    case FT.KEY:
-      m.key = r.raw(DM_KEY_BYTES)
       break
     case FT.PEER_KEY:
       m.name = r.str(NAME_MAX_LEN)

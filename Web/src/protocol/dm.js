@@ -10,6 +10,9 @@ import { TEXT_MAX_LEN, DM_NONCE_BYTES } from './frame.js'
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const SAFETY_CONTEXT = encoder.encode('TCHT-safety-v1')
+// Before accounts a browser had its own DM key, kept here as a seed. An
+// account's DM key replaces it; the old one is only used to register an
+// account with the same key (so safety numbers stay), then deleted.
 const STORAGE_KEY = 'tcpchat.user_key'
 
 export class DmError extends Error {}
@@ -22,20 +25,25 @@ export function textValid(text) {
   return !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(text)
 }
 
-/** The user's long-term key pair, kept as a seed in `storage`. */
-export function loadOrCreateUserKey(sodium, storage) {
-  let seed = null
+/** The key pair a browser had before accounts, or null (nothing stored: never creates one). */
+export function storedUserKey(sodium, storage) {
   try {
     const saved = storage.getItem(STORAGE_KEY)
-    if (saved) seed = sodium.from_base64(saved)
+    if (!saved) return null
+    const seed = sodium.from_base64(saved)
+    return seed.length === sodium.crypto_box_SEEDBYTES ? sodium.crypto_box_seed_keypair(seed) : null
   } catch {
-    seed = null
+    return null
   }
-  if (!seed || seed.length !== sodium.crypto_box_SEEDBYTES) {
-    seed = sodium.randombytes_buf(sodium.crypto_box_SEEDBYTES)
-    storage.setItem(STORAGE_KEY, sodium.to_base64(seed))
+}
+
+/** Removes the pre-accounts key so no DM secret stays in storage behind the account's back. */
+export function forgetStoredUserKey(storage) {
+  try {
+    storage.removeItem(STORAGE_KEY)
+  } catch {
+    // storage unavailable: nothing was stored
   }
-  return sodium.crypto_box_seed_keypair(seed)
 }
 
 function plaintext(sentAt, text) {

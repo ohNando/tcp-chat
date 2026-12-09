@@ -13,6 +13,8 @@
 const MAGIC = [0x54, 0x43, 0x48, 0x54] // "TCHT"
 const VERSION = 1
 const CONTEXT = new TextEncoder().encode('TCHT-handshake-v1')
+const BINDING_CONTEXT = new TextEncoder().encode('TCHT-binding-v1')
+const BINDING_BYTES = 32
 const KX_PK = 32
 const ID_PK = 32
 const SIG = 64
@@ -55,6 +57,9 @@ export class SecureChannel {
     this.verify = verify
     this.state = State.WAIT_HELLO
     this.serverKey = null
+    // BLAKE2b("TCHT-binding-v1" | handshake transcript): unique to this
+    // connection, known to both ends. Login signatures cover it (account.js).
+    this.binding = null
     this.txFinished = false
   }
 
@@ -110,6 +115,7 @@ export class SecureChannel {
       this.fail('invalid server signature')
 
     this.serverKey = serverId
+    this.binding = s.crypto_generichash(BINDING_BYTES, concat(BINDING_CONTEXT, transcript))
     if (!this.verify(serverId)) this.fail('server identity not trusted')
 
     let keys
