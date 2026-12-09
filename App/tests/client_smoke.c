@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "chat_client.h"
+#include "saved_login.h"
 
 /* Every client of the test; all are polled while waiting. */
 static struct ChatClient c, c2, partner, reader, late, c3, d2, d3;
@@ -116,12 +117,14 @@ int main(int argc, char** argv) {
     if (sodium_init() < 0) return 1;
     char dir[] = "/tmp/tcpchat_smoke_XXXXXX";
     if (!mkdtemp(dir)) return 1;
-    char known[64], peers[64], key_a[64], key_b[64], key_c[64];
+    char known[64], peers[64], key_a[64], key_b[64], key_c[64], logins[64];
     snprintf(known, sizeof(known), "%s/known_servers", dir);
     snprintf(peers, sizeof(peers), "%s/known_peers", dir);
     snprintf(key_a, sizeof(key_a), "%s/a.key", dir);
     snprintf(key_b, sizeof(key_b), "%s/b.key", dir);
     snprintf(key_c, sizeof(key_c), "%s/c.key", dir);
+    snprintf(logins, sizeof(logins), "%s/logins", dir);
+    setenv("TCPCHAT_LOGINS", logins, 1);
     setenv("TCPCHAT_KNOWN_SERVERS", known, 1);
     /* Never touch the user's real key or pinned peers. */
     setenv("TCPCHAT_KNOWN_PEERS", peers, 1);
@@ -237,11 +240,17 @@ int main(int argc, char** argv) {
     EVENTUALLY(has_line(&d2, LINE_DM, 0, "yeni cihaza"), "and it reads private messages");
 
     /* "Keep me signed in": the remembered keys sign in without the password. */
-    start(&d3, key_c);
-    l = d2.login;
+    REQUIRE(saved_login_store("srv:1", &d2.login) == 0 && saved_login_store("other:2", &c.login) == 0,
+            "the keys are written to the logins file");
     chat_client_quit(&d2);
+    memset(&l, 0, sizeof(l));
+    REQUIRE(saved_login_load("srv:1", &l) && l.have_seed && !strcmp(l.name, "Desktop") && !l.password[0],
+            "and read back for the same server, without a password");
+    start(&d3, key_c);
     chat_client_connect(&d3, host, port, &l);
     EVENTUALLY(d3.state == CONN_CHATTING, "remembered keys sign in without the password");
+    REQUIRE(saved_login_forget("srv:1") == 0 && !saved_login_load("srv:1", &l) && saved_login_load("other:2", &l),
+            "signing out forgets only that server");
     chat_client_quit(&d3);
     chat_client_quit(&partner);
 
@@ -265,6 +274,7 @@ int main(int argc, char** argv) {
     remove(key_a);
     remove(key_b);
     remove(key_c);
+    remove(logins);
     rmdir(dir);
     printf("  all passed\n");
     return 0;
