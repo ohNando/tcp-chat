@@ -353,6 +353,7 @@ static void handle_server_message(message_t* m) {
                 show("%s! Could not open your private-message key.%s", C_ERROR, C_RESET);
             break;
         case FT_WELCOME:
+            snprintf(my_name, sizeof(my_name), "%s", m->name); /* the account's spelling */
             set_state(CLIENT_CHATTING);
             account_keys_wipe(&account_keys);
             show("%s* %s%s", C_INFO, m->text, C_RESET);

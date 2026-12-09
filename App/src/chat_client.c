@@ -787,6 +787,8 @@ static void handle_message(struct ChatClient* c, const message_t* m) {
             break;
         case FT_WELCOME:
             c->state = CONN_CHATTING;
+            snprintf(c->name, sizeof(c->name), "%s", m->name); /* the account's spelling */
+            snprintf(c->login.name, sizeof(c->login.name), "%s", m->name);
             c->last_error[0] = '\0';
             /* From now on the keys sign in again, no password needed. */
             c->signed_in = true;

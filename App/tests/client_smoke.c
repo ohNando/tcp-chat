@@ -244,8 +244,8 @@ int main(int argc, char** argv) {
             "the keys are written to the logins file");
     chat_client_quit(&d2);
     memset(&l, 0, sizeof(l));
-    REQUIRE(saved_login_load("srv:1", &l) && l.have_seed && !strcmp(l.name, "Desktop") && !l.password[0],
-            "and read back for the same server, without a password");
+    REQUIRE(saved_login_load("srv:1", &l) && l.have_seed && !strcmp(l.name, "desktop") && !l.password[0],
+            "and read back for the same server, with the account's spelling and no password");
     start(&d3, key_c);
     chat_client_connect(&d3, host, port, &l);
     EVENTUALLY(d3.state == CONN_CHATTING, "remembered keys sign in without the password");

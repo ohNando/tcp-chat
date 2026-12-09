@@ -64,8 +64,10 @@ TEST(msg_and_welcome_round_trip) {
     CHECK_EQ_STR(out.text, "merhaba dünya");
 
     message_init(&in, FT_WELCOME);
+    strcpy(in.name, "Ali");
     strcpy(in.text, "welcome");
     CHECK_EQ_INT(round_trip(), 0);
+    CHECK_EQ_STR(out.name, "Ali");
     CHECK_EQ_STR(out.text, "welcome");
 }
 

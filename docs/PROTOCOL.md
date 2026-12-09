@@ -159,7 +159,7 @@ forever. Clients must answer with `PONG`; any other traffic also counts.
 
 | Type | Code | Payload |
 |---|---|---|
-| `WELCOME` | `0x81` | `str text` |
+| `WELCOME` | `0x81` | `str name` (the account's spelling) · `str text` |
 | `CHAT` | `0x82` | `u64 id` · `u64 timestamp_ms` · `str name` · `str text` · `u64 reply_to` · `str reply_name` · `str reply_text` |
 | `JOIN` | `0x83` | `str name` |
 | `LEAVE` | `0x84` | `str name` |

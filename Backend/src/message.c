@@ -59,6 +59,7 @@ static void encode_payload(const message_t* m, bytebuf_t* b) {
             bb_put_str(b, m->name);
             break;
         case FT_WELCOME:
+            bb_put_str(b, m->name);
             bb_put_str(b, m->text);
             break;
         case FT_MSG:
@@ -200,6 +201,7 @@ static void decode_payload(message_t* m, bytebuf_t* b) {
             bb_get_str(b, m->name, sizeof(m->name));
             break;
         case FT_WELCOME:
+            bb_get_str(b, m->name, sizeof(m->name));
             bb_get_str(b, m->text, sizeof(m->text));
             break;
         case FT_MSG:

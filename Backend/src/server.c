@@ -160,6 +160,7 @@ static void sign_in(conn_t* c, const char* name, const uint8_t dm_pk[DM_KEY_BYTE
 
     message_t m;
     message_init(&m, FT_WELCOME);
+    memcpy(m.name, c->name, sizeof(m.name));
     snprintf(m.text, sizeof(m.text), "Welcome, %s! %zu user(s) online.", c->name, room_member_count(&room));
     room_send_to(c, &m);
 
