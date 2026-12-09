@@ -12,7 +12,7 @@ All integers are **big-endian** (network byte order). Strings are encoded as
 
 ```
 ┌───────────────────────────────────────────────┐
-│ message     NAME, MSG, CHAT, JOIN, ...        │  typed payload
+│ message     LOGIN, MSG, CHAT, JOIN, ...       │  typed payload
 ├───────────────────────────────────────────────┤
 │ frame       12-byte header + payload          │  application framing
 ├───────────────────────────────────────────────┤
@@ -75,6 +75,11 @@ The context string stops the signature from being valid for anything else,
 and covering both ephemeral keys binds it to this one connection: an old
 `SERVER_HELLO` cannot be replayed and keys cannot be swapped in transit.
 
+Both sides also keep a **binding** for the connection,
+`BLAKE2b-256("TCHT-binding-v1" | transcript)`. Account sign-ins sign it
+(see [Accounts](#accounts)), so a signature is only good for the
+connection it was made on.
+
 The client then:
 
 1. verifies the signature; a bad signature closes the connection;
@@ -111,7 +116,7 @@ server closes the connection after such a record.
 
 | Field | Meaning |
 |---|---|
-| `ver` | frame format version, `2` (version 1 had no message ids; frames with another version are refused) |
+| `ver` | frame format version, `3` (version 2 had names without accounts, version 1 no message ids; frames with another version are refused) |
 | `type` | message type, see below |
 | `flags` | bit field, see below; unknown bits are ignored |
 | `rsv` | must be `0` |
@@ -132,17 +137,18 @@ truncated payloads and trailing bytes are all rejected.
 
 | Type | Code | Payload |
 |---|---|---|
-| `NAME` | `0x01` | `str name` |
+| `LOGIN` | `0x01` | `str name` · `sig[64]`: signs in to an account (see [Accounts](#accounts)) |
 | `MSG` | `0x02` | `str text` · `u64 reply_to` (0 = not a reply) |
 | `USERS_REQ` | `0x03` | empty |
 | `QUIT` | `0x04` | empty |
 | `PING` | `0x05` | empty |
 | `PONG` | `0x06` | empty |
 | `TYPING` | `0x07` | `u8 active` (1 = typing, 0 = stopped) |
-| `KEY` | `0x08` | `key[32]`: the user's X25519 public key for private messages |
 | `DM` | `0x09` | `str to` · `nonce[24]` · `u16 len` · `box[len]` |
 | `HISTORY_REQ` | `0x0A` | `u64 before_id` · `u16 limit`: messages older than `before_id` (0 = the newest), at most 100 |
 | `REACT` | `0x0B` | `u64 msg_id` · `str emoji` · `u8 on` (1 = add, 0 = remove) |
+| `SALT_REQ` | `0x0C` | `str name`: asks for an account's salt |
+| `REGISTER` | `0x0D` | `str name` · `salt[16]` · `auth_pk[32]` · `dm_pk[32]` · `backup[72]` · `sig[64]`: creates an account |
 
 `PING` and `PONG` work in both directions: the receiver of a `PING`
 answers with a `PONG`.
@@ -170,6 +176,8 @@ forever. Clients must answer with `PONG`; any other traffic also counts.
 | `DM_RECV` | `0x89` | `u64 timestamp_ms` · `str from` · `str to` · `nonce[24]` · `u16 len` · `box[len]` |
 | `HISTORY_END` | `0x8A` | `u8 more`: ends a batch of history; `more = 1` if even older messages exist |
 | `REACTIONS` | `0x8B` | `u64 msg_id` · `u8 n` · `n × (str emoji · u16 count · u8 k · k × str name)` |
+| `SALT` | `0x8C` | `str name` · `u8 found` · `salt[16]` (zeros when `found = 0`) |
+| `ACCOUNT_KEY` | `0x8D` | `backup[72]`: the account's sealed DM key, sent after a successful `LOGIN` |
 
 ### History
 
@@ -218,16 +226,21 @@ hides the indicator if it is not refreshed within 5 seconds.
 |---|---|---|
 | 1 | `PROTOCOL` | malformed frame or unexpected type (connection is closed) |
 | 2 | `NAME_INVALID` | name breaks the rules below |
-| 3 | `NAME_TAKEN` | another member uses the name (case-insensitive) |
-| 4 | `NOT_REGISTERED` | a frame other than `NAME`, `PING` or `QUIT` before `NAME` |
-| 5 | `ALREADY_REGISTERED` | second `NAME` on the same connection |
+| 3 | `NAME_TAKEN` | `REGISTER` with a name that already has an account (names are compared as described in [Accounts](#accounts)) |
+| 4 | `NOT_REGISTERED` | a frame other than `SALT_REQ`, `LOGIN`, `REGISTER`, `PING`, `PONG` or `QUIT` before signing in |
+| 5 | `ALREADY_REGISTERED` | a second `LOGIN` or `REGISTER` on a signed-in connection |
 | 6 | `ROOM_FULL` | member limit reached (connection is closed) |
 | 7 | `TEXT_INVALID` | empty, too long, or contains control characters |
 | 8 | `NO_SUCH_USER` | a `DM` names someone who is not in the room |
-| 9 | `NO_KEY` | a `DM` when the sender or the recipient has not sent `KEY` yet |
+| 9 | `NO_KEY` | a `DM` to someone whose DM key the server does not have |
 | 10 | `RATE_LIMITED` | the client sends too fast (see below); the frame was dropped |
 | 11 | `NO_SUCH_MESSAGE` | a `REACT` names a message the server does not have |
 | 12 | `REACTION_INVALID` | not a valid reaction, or the message already has 20 different ones |
+| 13 | `NO_SUCH_ACCOUNT` | `LOGIN` to a name without an account |
+| 14 | `WRONG_PASSWORD` | the `LOGIN` signature does not verify (the text says "Wrong name or password."), or a `REGISTER` signature is bad |
+| 15 | `SLOW_DOWN` | too many failed sign-ins for this account or address; the text says how many seconds to wait |
+| 16 | `SIGNED_IN_ELSEWHERE` | the same account signed in on another connection; this one is closed |
+| 17 | `ACCOUNT_LIMIT` | too many new accounts from this address in the last hour (`-A`) |
 
 ### Flood protection
 
@@ -243,33 +256,110 @@ connection that had a whole bucket's worth dropped is closed.
 ```
 client                         server
   ── handshake ──────────────────
-  NAME "ali"          ─────▶
+  SALT_REQ "ali"      ─────▶
+                      ◀─────   SALT ("ali", found = 1, salt)
+  (Argon2id on the client)
+  LOGIN ("ali", sig)  ─────▶
+                      ◀─────   ACCOUNT_KEY (backup)
                       ◀─────   CHAT … (HISTORY, the last 50 messages)
                       ◀─────   HISTORY_END (more = 1)
-                      ◀─────   WELCOME "Welcome, ali! 2 user(s) online."
-                      ◀─────   USERS ["ali", "veli"]
-                               JOIN "ali"   ─────▶ other members
+                      ◀─────   WELCOME ("Ali", "Welcome, Ali! 2 user(s) online.")
+                      ◀─────   USERS ["Ali", "veli"], PEER_KEY …
+                               JOIN "Ali", PEER_KEY  ─────▶ other members
   MSG "selam"         ─────▶
                       ◀─────   CHAT (id, ts, "ali", "selam")  ─────▶ everyone
   HISTORY_REQ (id, 50) ─────▶
                       ◀─────   CHAT … (HISTORY | PAGE), HISTORY_END (PAGE, more)
   QUIT (TAG_FINAL)    ─────▶
-                               LEAVE "ali"  ─────▶ other members
+                               LEAVE "Ali"  ─────▶ other members
 ```
 
 The sender receives its own `CHAT` back: the server is the single source of
 truth for what was said and in which order.
+
+## Accounts
+
+A name belongs to whoever created its account, and signing in needs the
+account's password. The server never sees the password, and cannot read
+private messages even though it stores the account.
+
+**Keys from the password.** The client derives everything from the
+password and the account's random 16-byte salt:
+
+```
+master     = Argon2id13(password, salt, opslimit = 3, memlimit = 128 MiB)
+auth_seed  = crypto_kdf_derive_from_key(32, id = 1, "TCHTacct", master)
+backup_key = crypto_kdf_derive_from_key(32, id = 2, "TCHTacct", master)
+auth key pair = Ed25519 from auth_seed
+```
+
+The server stores the name, the salt, `auth_pk`, the public DM key and the
+backup, never the password or anything that unlocks the backup.
+
+**Signature.** `LOGIN` and `REGISTER` carry an Ed25519 signature by the
+auth key over
+
+```
+"TCHT-login-v1" | binding | canonical(name)
+```
+
+where `binding` is the connection's binding from the
+[handshake](#handshake). A recorded signature is therefore useless on any
+other connection.
+
+**Canonical names.** Names are compared after folding: ASCII,
+Latin-1 and Latin Extended-A letters become lower case without accents
+being dropped (`Ş` → `ş`), and `I`, `İ`, `ı` and `i` all become `i`. Other
+characters (3- and 4-byte UTF-8) stay as they are. So `ALİ`, `Alı` and
+`ali` are the same account. The account keeps the spelling it was created
+with, which `WELCOME` returns and the room shows.
+
+**DM key backup.** The account's X25519 private key for private messages
+is sealed with `crypto_secretbox_easy(dm_sk, nonce, backup_key)` and sent
+as `backup = nonce[24] | box[48]` (72 bytes). After a successful `LOGIN`
+the server sends it back in `ACCOUNT_KEY`, so a new device gets the same
+DM key and the same safety numbers.
+
+**Flow.**
+
+1. After the handshake the client sends `SALT_REQ(name)`.
+2. `SALT` says whether the account exists.
+   - To **sign in** (`found = 1`): derive the keys with the account's salt,
+     send `LOGIN(name, sig)`. The server checks the signature against
+     `auth_pk`, then sends `ACCOUNT_KEY`, the history and `WELCOME`.
+   - To **create** (`found = 0`): pick a random salt, derive the keys, make
+     (or reuse) a DM key pair, seal it, and send `REGISTER`. The server
+     checks the signature against the `auth_pk` it was given and signs the
+     connection in.
+3. Clients that keep you signed in remember `auth_seed` and `dm_sk`
+   (not the password) and sign in again with them, skipping Argon2id.
+
+**One session per account.** A new sign-in closes the older connection of
+the same account with `SIGNED_IN_ELSEWHERE`; that client does not
+reconnect by itself.
+
+**Brakes.** Failed sign-ins are counted per account and per address. A
+few are free (`-F`, 5 by default; four times that per address), then each
+retry must wait, doubling from 1 s up to 5 minutes (`SLOW_DOWN`); a
+success clears the account's count. Nobody is ever locked out for good.
+New accounts are limited per address per hour (`-A`, 5 by default).
+Accounts that have not signed in for `-N` days are deleted (off by
+default), and `-R name` deletes one by hand.
+
+**A forgotten password cannot be recovered.** Nobody, including the
+server, can open the DM backup or sign in without it. The name stays taken
+until the server's operator deletes the account.
 
 ## Private messages (end-to-end encrypted)
 
 Private messages are encrypted by the sender for the recipient; the server
 only relays the ciphertext and cannot read it.
 
-**Keys.** Every user has a long-term X25519 key pair (`crypto_box`), kept on
-the device (`~/.config/tcp-chat/user.key` for the terminal and desktop
-clients, `localStorage` in the browser). After `WELCOME` a client sends its
-public key in `KEY`. The server forwards it to everybody else as `PEER_KEY`
-and sends each newcomer a `PEER_KEY` for every member that already has one.
+**Keys.** Every account has a long-term X25519 key pair (`crypto_box`).
+The public key is stored with the account, and the private key travels only
+inside the password-sealed backup (see [Accounts](#accounts)). When someone
+signs in, the server sends their public key to everybody else as
+`PEER_KEY`, and sends the newcomer a `PEER_KEY` for every other member.
 
 **Box.** The plaintext is `u64 sent_at_ms | str text`. It is encrypted with
 `crypto_box_easy(plaintext, nonce, recipient_pk, sender_sk)`
