@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import sodiumModule from 'libsodium-wrappers'
+import sodiumModule from 'libsodium-wrappers-sumo'
 
 import { seal, open, sealWithNonce, safetyNumber, textValid, loadOrCreateUserKey, DmError } from './dm.js'
 

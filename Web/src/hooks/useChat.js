@@ -226,7 +226,7 @@ export function useChat() {
     const connect = async () => {
       // libsodium is large (~500 KB): load it in its own chunk so the page
       // renders before the crypto code has arrived.
-      const sodium = (await import('libsodium-wrappers')).default
+      const sodium = (await import('libsodium-wrappers-sumo')).default
       await sodium.ready
       if (cancelled) return
       sodiumRef.current = sodium

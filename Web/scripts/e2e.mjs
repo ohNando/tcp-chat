@@ -12,7 +12,7 @@ import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import sodiumModule from 'libsodium-wrappers'
+import sodiumModule from 'libsodium-wrappers-sumo'
 
 import { FT, ERR, FLAG, encodeMessage, decodeMessage } from '../src/protocol/frame.js'
 import { SecureChannel, SecureError, fingerprint } from '../src/protocol/secure.js'

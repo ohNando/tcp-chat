@@ -13,7 +13,7 @@
     "ui": "node scripts/ui-smoke.mjs"
   },
   "dependencies": {
-    "libsodium-wrappers": "^0.8.4",
+    "libsodium-wrappers-sumo": "^0.8.4",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },
